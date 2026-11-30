@@ -48,14 +48,14 @@ class MercureNotificationService
         ]);
     }
 
-    public function notifyEmployeeTeamUpdated(int $employeeId, ?int $teamId, int $updatedBy): void
+    public function notifyEquipePersonnelUpdated(int $teamId, array $personnel, int $updatedBy): void
     {
         $this->publish(self::BASE_TOPIC, [
-            'action'    => 'EMPLOYEE_TEAM_UPDATED',
+            'action'    => 'TEAM_PERSONNEL_UPDATED',
             'updatedBy' => $updatedBy,
             'data'      => [
-                'employeeId' => $employeeId,
-                'idEquipe'   => $teamId,
+                'teamId'    => $teamId,
+                'personnel' => $personnel,
             ],
         ]);
     }

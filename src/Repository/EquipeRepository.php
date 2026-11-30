@@ -13,7 +13,7 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 class EquipeRepository extends ServiceEntityRepository
 {
-    public function __construct(ManagerRegistry $registry, private UrlGeneratorInterface $router, private readonly Connection $conn)
+    public function __construct(ManagerRegistry $registry, private UrlGeneratorInterface $router, private readonly Connection $conn, private readonly LoggerInterface $logger)
     {
         parent::__construct($registry, Equipe::class);
     }
@@ -122,7 +122,6 @@ class EquipeRepository extends ServiceEntityRepository
         $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
         $structuredData = [];
-        // 2. Mesure du temps de transformation / boucle
         foreach ($resultSet as $row) {
             $structuredData[] = [
                 'IdPersonnel' => $row['Id'],
@@ -133,10 +132,7 @@ class EquipeRepository extends ServiceEntityRepository
                 'PoleActivite' => $row['IdPoleActivite'],
                 'Equipe' => $row['IdEquipe'],
                 'Image' => $row['Trombinoscope'] === 1 ? $baseImageUrl . $row['Id'] : null,
-                'droits' => [
-                    'idDroit' => $row['IdDroit'],
-                    'idDroitNiveau' => $row['IdDroitNiveau'],
-                ]
+                'isResponsable' => (bool)$row['IsResponsable'],
             ];
         }
 
@@ -157,6 +153,51 @@ class EquipeRepository extends ServiceEntityRepository
             return 'Cette équipe contient ' . $nombrePersonnel . ' membres. Pour confirmer la suppression de cette équipe merci de ressaisir le nombre de membres si dessous.';
         }
         return null;
+    }
+
+    /**
+     * @throws \JsonException
+     */
+    public function deleteDroitsResponsableEquipe(int $id, mixed $idEmployees, int $getIdpersonnel)
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningDroitEquipeUtilisateurInsertDelete
+                @IdsPersonnelJson = :IdsPersonnelJson,
+                @IdEquipe = :IdEquipe,
+                @Action = :Action';
+
+        $params = [
+            'IdsPersonnelJson' => json_encode(array_values($idEmployees), JSON_THROW_ON_ERROR),
+            'IdEquipe'         => $id,
+            'Action'           => 'SUPPRESSION',
+        ];
+
+        $conn->executeQuery($sql, $params);
+
+        return $this->getPersonnelEquipe($id, $getIdpersonnel, $this->logger);
+
+    }
+
+    /**
+     * @throws \JsonException
+     */
+    public function setDroitsResponsableEquipe(int $id, array $idEmployees, int $getIdpersonnel )
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningDroitEquipeUtilisateurInsertDelete
+                @IdsPersonnelJson = :IdsPersonnelJson,
+                @IdEquipe = :IdEquipe,
+                @Action = :Action';
+
+        $params = [
+            'IdsPersonnelJson' => json_encode(array_values($idEmployees), JSON_THROW_ON_ERROR),
+            'IdEquipe'         => $id,
+            'Action'           => 'AJOUT',
+        ];
+
+        $conn->executeQuery($sql, $params);
+
+        return $this->getPersonnelEquipe($id, $getIdpersonnel, $this->logger);
     }
 
 

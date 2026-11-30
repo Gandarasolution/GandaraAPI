@@ -3,6 +3,7 @@
 namespace App\Controller;
 
 use App\Entity\Session;
+use App\Repository\EmployeeRepository;
 use App\Repository\EquipeRepository;
 use App\Security\Voter\EquipeVoter;
 use App\Service\MercureNotificationService;
@@ -31,7 +32,7 @@ class PlanningEquipeController extends AbstractController
         private readonly EquipeRepository $repository,
         private readonly LoggerInterface $logger,
         private readonly TeamLockService $teamLockService,
-        private readonly MercureNotificationService $notifier
+        private readonly MercureNotificationService $notifier,
     ){}
 
 
@@ -87,6 +88,39 @@ class PlanningEquipeController extends AbstractController
 
         return $this->json(['checkRequired' => true, 'message' => $result]);
     }
+
+
+    /**
+     * @throws \JsonException
+     */
+    #[Route('/{id}/droits/responsable-equipe', name: 'api_equipe_droits_responsable_equipe', methods: ['POST'])]
+    #[OA\Parameter(name: 'id', in: 'path', description: 'ID de l\'équipe', schema: new OA\Schema(type: 'integer'))]
+    #[OA\Response(response: 200, description: 'Droits des employés mis à jour avec succès')]
+    #[IsGranted(EquipeVoter::UPDATE, message: 'Vous n\'avez pas la permission de modifier les droits des employés de cette équipe.')]
+    public function setDroitsResponsableEquipe(int $id, Request $request, #[CurrentUser] Session $user): JsonResponse
+    {
+
+        $idsEmployes = $request->toArray()['idsEmployes'] ?? null;
+        if (!is_array($idsEmployes) || empty($idsEmployes)) {
+            return $this->json(['error' => 'Le champ "idsEmployes" doit être un tableau non vide.'], 400);
+        }
+
+        // Appel avec paramètres => La PS renvoie une seule ligne (ou vide)
+        $result = $this->repository->setDroitsResponsableEquipe($id, $idsEmployes, $user->getIdpersonnel());
+
+        $this->notifier->notifyEquipePersonnelUpdated(
+            $id,
+            $result,
+            $user->getIdpersonnel()
+        );
+
+        return $this->json([
+            'message' => 'Droits supprimés avec succès.',
+            'data'    => $result
+        ]);
+    }
+
+
 
     #[Route('', name: 'equipe_planning_create', methods: ['POST'])]
     #[IsGranted(EquipeVoter::CREATE)]
@@ -253,6 +287,7 @@ class PlanningEquipeController extends AbstractController
     #[OA\Parameter(name: 'id', in: 'path', description: 'ID de l\'équipe', schema: new OA\Schema(type: 'integer'))]
     #[OA\Response(response: 200, description: 'Équipe supprimée avec succès')]
     #[OA\Response(response: 409, description: 'Équipe verrouillée par un autre utilisateur')]
+
     public function delete(int $id, #[CurrentUser] Session $user, Request $request): JsonResponse
     {
         $currentUserId = $user->getIdpersonnel();
@@ -282,6 +317,32 @@ class PlanningEquipeController extends AbstractController
         return $this->json(['message' => 'Équipe supprimée avec succès']);
     }
 
+
+    /**
+     * @throws \JsonException
+     */
+    #[Route('/{id}/droits/responsable-equipe', name: 'api_employees_droits_responsable_equipe_delete', methods: ['DELETE'])]
+    #[OA\Parameter(name: 'id', in: 'path', description: 'ID de l\'équipe', schema: new OA\Schema(type: 'integer'))]
+    #[OA\Response(response: 200, description: 'Droits des l\'employés supprimés avec succès')]
+    #[IsGranted(EquipeVoter::UPDATE, message: 'Vous n\'avez pas la permission de supprimer les droits des employés de cette équipe.')]
+    public function deleteDroitsResponsableEquipe(int $id, Request $request, #[CurrentUser] Session $user): JsonResponse
+    {
+
+        $idsEmployes = $request->toArray()['idsEmployes'] ?? null;
+        if (!is_array($idsEmployes) || empty($idsEmployes)) {
+            return $this->json(['error' => 'Le champ "idsEmployes" doit être un tableau non vide.'], 400);
+        }
+
+        $result = $this->repository->deleteDroitsResponsableEquipe($id, $idsEmployes, $user->getIdpersonnel());
+
+        $this->notifier->notifyEquipePersonnelUpdated(
+            $id,
+            $result,
+            $user->getIdpersonnel()
+        );
+
+        return $this->json(['data' => $result]);
+    }
 
 
 
