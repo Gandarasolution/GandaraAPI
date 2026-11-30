@@ -141,7 +141,6 @@ class EmployeeController extends AbstractController
      */
     #[Route('/{id}', name: 'api_employees_show', methods: ['GET'])]
     #[OA\Parameter(name: 'id', in: 'path', description: 'ID de l\'employé', schema: new OA\Schema(type: 'integer'))]
-    # #[OA\Parameter(name: 'type', in: 'query', description: 'Salarie ou Interim', schema: new OA\Schema(type: 'string', enum: ['Salarie', 'Interim']))]
     #[OA\Response(response: 200, description: 'Détails d\'un employé spécifique')]
     #[OA\Response(response: 404, description: 'Employé introuvable')]
     public function getEmployee(int $id, Request $request, #[CurrentUser] Session $user): JsonResponse
@@ -157,6 +156,26 @@ class EmployeeController extends AbstractController
         return $this->json(['data' => $result]);
     }
 
+
+
+
+    #[Route('/{id}/droits/responsable-equipe', name: 'api_employees_droits_responsable_equipe', methods: ['POST'])]
+    #[OA\Parameter(name: 'id', in: 'path', description: 'ID de l\'employé', schema: new OA\Schema(type: 'integer'))]
+    #[OA\Response(response: 200, description: 'Droits de l\'employé mis à jour avec succès')]
+    public function setDroitsResponsableEquipe(int $id, Request $request, #[CurrentUser] Session $user): JsonResponse
+    {
+
+        // Appel avec paramètres => La PS renvoie une seule ligne (ou vide)
+        $result = $this->employeeRepository->setDroitsResponsableEquipe($id, $user->getIdpersonnel());
+
+        $this->notifier->notifyEmployeeDroitsUpdated(
+            $id,
+            ['idDroit' => 214, 'idDroitNiveau' => 22],
+            $user->getIdpersonnel()
+        );
+
+        return $this->json(['data' => $result]);
+    }
 
     /**
      * @throws InvalidArgumentException
@@ -273,4 +292,23 @@ class EmployeeController extends AbstractController
     }
 
 
+
+
+    #[Route('/{id}/droits/responsable-equipe', name: 'api_employees_droits_responsable_equipe_delete', methods: ['DELETE'])]
+    #[OA\Parameter(name: 'id', in: 'path', description: 'ID de l\'employé', schema: new OA\Schema(type: 'integer'))]
+    #[OA\Response(response: 200, description: 'Droits de l\'employé supprimés avec succès')]
+    public function deleteDroitsResponsableEquipe(int $id, Request $request, #[CurrentUser] Session $user): JsonResponse
+    {
+
+        // Appel avec paramètres => La PS renvoie une seule ligne (ou vide)
+        $result = $this->employeeRepository->deleteDroitsResponsableEquipe($id, $user->getIdpersonnel());
+
+        $this->notifier->notifyEmployeeDroitsUpdated(
+            $id,
+            ['idDroit' => 214, 'idDroitNiveau' => 21],
+            $user->getIdpersonnel()
+        );
+
+        return $this->json(['data' => $result]);
+    }
 }

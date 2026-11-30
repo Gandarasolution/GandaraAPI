@@ -165,5 +165,48 @@ class EmployeeRepository extends ServiceEntityRepository
 
     }
 
+    /**
+     * @throws Exception
+     */
+    public function setDroitsResponsableEquipe(int $id, int $getIdpersonnel): array
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningDroitUpdate @IdPersonnel = :IdPersonnel, @IdDroit = :IdDroit, @IdDroitNiveau = :IdDroitNiveau';
+        $params = [
+            'IdPersonnel' => $id,
+            'IdDroit' => 214,
+            'IdDroitNiveau' => 22
+        ];
+
+        $conn->executeQuery($sql, $params);
+
+
+
+        return [
+            'IdPersonnel' => $id,
+            'IdDroit' => 214,
+            'IdDroitNiveau' => 22
+        ];
+    }
+
+    public function deleteDroitsResponsableEquipe(int $id, int $getIdpersonnel)
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningDroitUpdate @IdPersonnel = :IdPersonnel, @IdDroit = :IdDroit, @IdDroitNiveau = :IdDroitNiveau';
+        $params = [
+            'IdPersonnel' => $id,
+            'IdDroit' => 214,
+            'IdDroitNiveau' => 21
+        ];
+
+        $conn->executeQuery($sql, $params);
+
+        return [
+            'IdPersonnel' => $id,
+            'IdDroit' => 214,
+            'IdDroitNiveau' => 21
+        ];
+    }
+
 
 }

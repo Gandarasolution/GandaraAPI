@@ -1028,7 +1028,7 @@ class PlanningVueRepository extends ServiceEntityRepository
                 //$baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_URL);
                 $baseImageUrl = 'https://gandara-scheduler.vercel.app/demo/images/999999';                $baseImageUrl = str_replace('999999', '', $baseImageUrl);
                 $structuredResult[$row['IdParametre']] = [
-                    'url' => $baseImageUrl . $row['ValeurParametre'],
+                    'image' => $baseImageUrl . $row['ValeurParametre'],
                     'id' => $row['ValeurParametre']
                 ];
             }else{

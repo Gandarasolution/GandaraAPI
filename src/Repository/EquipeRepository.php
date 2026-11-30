@@ -133,6 +133,10 @@ class EquipeRepository extends ServiceEntityRepository
                 'PoleActivite' => $row['IdPoleActivite'],
                 'Equipe' => $row['IdEquipe'],
                 'Image' => $row['Trombinoscope'] === 1 ? $baseImageUrl . $row['Id'] : null,
+                'droits' => [
+                    'idDroit' => $row['IdDroit'],
+                    'idDroitNiveau' => $row['IdDroitNiveau'],
+                ]
             ];
         }
 

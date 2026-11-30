@@ -80,6 +80,22 @@ class MercureNotificationService
     }
 
 
+    /**
+     * Notifie la mise à jour du droit d'un employé.
+     * $droits : ['idDroit' => int, 'idDroitNiveau' => int] ou null si retiré.
+     */
+    public function notifyEmployeeDroitsUpdated(int $employeeId, array $droits, int $updatedBy): void
+    {
+        $this->publish(self::BASE_TOPIC, [
+            'action'    => 'EMPLOYEE_DROITS_UPDATED',
+            'updatedBy' => $updatedBy,
+            'data'      => [
+                'employeeId' => $employeeId,
+                'droits'     => $droits,
+            ],
+        ]);
+    }
+
     public function notifyTeamChange(string $action, int $updatedBy, array $data = []): void
     {
         $this->publish(self::BASE_TOPIC, [

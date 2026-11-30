@@ -72,7 +72,7 @@ final class JwtRefreshSubscriber implements EventSubscriberInterface
 
         $timeRemaining = $payload['exp'] - time();
 
-        if ($timeRemaining > 300) {
+        if ($timeRemaining > 900) {
             return;
         }
 
