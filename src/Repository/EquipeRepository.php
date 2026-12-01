@@ -117,8 +117,7 @@ class EquipeRepository extends ServiceEntityRepository
             'idEquipe'  => $id,
         ]);
 
-        //$baseImageUrl = $this->router->generate('api_serve_image_file_user', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_URL);
-        $baseImageUrl = 'https://gandara-scheduler.vercel.app/demo/images/user/999999';
+        $baseImageUrl = $this->router->generate('api_serve_image_file_user', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
         $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
         $structuredData = [];
