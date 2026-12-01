@@ -63,7 +63,7 @@ class PlanningRessourceRepository extends ServiceEntityRepository
 
         $data = $conn->executeQuery($sql, $params)->fetchAllAssociative();
 
-        $baseImageUrl = $this->router->generate('api_serve_image_file_user', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
         $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
         $structuredData = [];
@@ -132,7 +132,7 @@ class PlanningRessourceRepository extends ServiceEntityRepository
         unset($row['LignesModifiees']);
 
 
-        $baseImageUrl = $this->router->generate('api_serve_image_file_user', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
         $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
         $image = null;
@@ -187,7 +187,7 @@ class PlanningRessourceRepository extends ServiceEntityRepository
         $result = $conn->executeQuery($sql,$params)->fetchAllAssociative();
 
 
-        $baseImageUrl = $this->router->generate('api_serve_image_file_user', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
         $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
 
@@ -260,7 +260,7 @@ class PlanningRessourceRepository extends ServiceEntityRepository
 
         $structuredData = [];
 
-        $baseImageUrl = $this->router->generate('api_serve_image_file_user', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
         $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
         foreach($result as $row) {
@@ -315,7 +315,7 @@ class PlanningRessourceRepository extends ServiceEntityRepository
         $structuredData = [];
 
 
-        $baseImageUrl = $this->router->generate('api_serve_image_file_user', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
         $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
         foreach($result as $row) {
@@ -433,7 +433,7 @@ class PlanningRessourceRepository extends ServiceEntityRepository
         $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
 
         $structuredData = [];
-        $baseImageUrl = $this->router->generate('api_serve_image_file_user', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
         $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
 

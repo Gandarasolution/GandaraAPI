@@ -50,7 +50,7 @@ class PlanningVueRepository extends ServiceEntityRepository
 
         $structuredData = [];
 
-        $baseImageUrl = $this->router->generate('api_serve_image_file_user', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
         $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
         foreach ($result as $row) {
@@ -284,7 +284,7 @@ class PlanningVueRepository extends ServiceEntityRepository
         ];
         $result = $conn->executeQuery($sql, $params)->fetchAssociative();
 
-        $baseImageUrl = $this->router->generate('api_serve_image_file_user', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
         $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
         $image = null;
@@ -384,7 +384,7 @@ class PlanningVueRepository extends ServiceEntityRepository
                 throw new NotFoundHttpException("Impossible de relire la vue après sa mise à jour.");
             }
 
-            $baseImageUrl = $this->router->generate('api_serve_image_file_user', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+            $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
             $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
             $image = null;
@@ -1023,7 +1023,7 @@ class PlanningVueRepository extends ServiceEntityRepository
         foreach ($result as $row) {
             $row['IdParametre'] = str_replace('Planning.', '', $row['IdParametre']);
             if ($row['IdParametre'] === 'ImageParDefaut' && $row['ValeurParametre'] !== null) {
-                $baseImageUrl = $this->router->generate('api_serve_image_file_user', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+                $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
                 $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
                 $structuredResult[$row['IdParametre']] = [
