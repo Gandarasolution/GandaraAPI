@@ -20,6 +20,7 @@ class PlanningTypesJourRepository
             $row['isItalic'] = (bool) $row['isItalic'];
             $row['isBold']   = (bool) $row['isBold'];
             $row['isLocked'] = (bool) $row['isLocked'];
+            $row['viewDay']   = (bool) $row['viewDay'];
         }
         unset($row);
 
