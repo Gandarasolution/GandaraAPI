@@ -71,7 +71,7 @@ class PlanningEvenementController extends AbstractController
                         'intval',
                         explode(',', $idEmployeeParam)
                     ),
-                    fn (int $id) => $id > 0
+                    fn (int $id) => $id >= -1
                 )
             );
         }
