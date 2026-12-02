@@ -402,7 +402,6 @@ class PlanningEvenementRepository extends ServiceEntityRepository
         $annotation = $data['AnnotationPlanningEvenement'] ?? null;
 
         return $conn->transactional(function ($conn) use ($idPlanning, $data, $idEmploye, $idRessource, $annotation, $idUser) {
-            $createdIds = [];
             $results = [];
 
             $timezone = new \DateTimeZone('Europe/Paris');
@@ -439,11 +438,10 @@ class PlanningEvenementRepository extends ServiceEntityRepository
                 }
 
                 $row = $dbResult[0];
-                $createdIds[] = $row['IdPlanningEvenement'];
                 $results[] = $row;
 
             }
-            return ['ids' => $createdIds, 'data' => $this->structuredData($results, $idPlanning)];
+            return $this->structuredData($results, $idPlanning);
         });
     }
 

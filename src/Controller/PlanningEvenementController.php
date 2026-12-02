@@ -607,13 +607,13 @@ class PlanningEvenementController extends AbstractController
             'APPOINTMENT_REPEATED',
             $user->getIdPersonnel(),
             [
-                'data' => $result['data'],
+                'data' => $result,
                 'originalEventId' => $id
             ]
 
         );
 
-        return $this->json(['data' => $result['ids']], 201);
+        return $this->json(['data' => $result], 201);
 
     }
 
