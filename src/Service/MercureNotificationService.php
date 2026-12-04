@@ -60,6 +60,18 @@ class MercureNotificationService
         ]);
     }
 
+    public function notifyEmployeeTeamUpdated(int $employeeId, ?int $teamId, int $updatedBy): void
+    {
+        $this->publish(self::BASE_TOPIC, [
+            'action'    => 'EMPLOYEE_TEAM_UPDATED',
+            'updatedBy' => $updatedBy,
+            'data'      => [
+                'employeeId' => $employeeId,
+                'idEquipe'     => $teamId,
+            ],
+        ]);
+    }
+
     public function notifyTeamLockStatus(int $teamId, bool $isLocked, int $userId,  ?string $userNom = null, ?int $timestamp = null): void
     {
         $resolvedTimestamp = $timestamp ?? (int) round(microtime(true) * 1000);

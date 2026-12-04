@@ -22,11 +22,11 @@ class EquipeRepository extends ServiceEntityRepository
     /**
      * @throws Exception
      */
-    public function getAllEquipes(int $idPlanningVue): array
+    public function getAllEquipes(int $idPlanningVue, int $getIdpersonnel): array
     {
-        $sql = 'EXEC ps_PlanningEquipeSelect @IdPlanningVue = :idPlanningVue';
+        $sql = 'EXEC ps_PlanningEquipeSelect @IdPlanningVue = :idPlanningVue, @IdUser = :idUser';
 
-        $rows = $this->conn->fetchAllAssociative($sql, ['idPlanningVue' => $idPlanningVue]);
+        $rows = $this->conn->fetchAllAssociative($sql, ['idPlanningVue' => $idPlanningVue, 'idUser' => $getIdpersonnel]);
         $rows[] = [
             'Id' => null,
             'Nom' => 'Sans équipe',

@@ -125,15 +125,16 @@ class EmployeeRepository extends ServiceEntityRepository
     /**
      * @throws Exception
      */
-    public function setEquipeEmployee(int $id, Array $data, LoggerInterface $logger): int
+    public function setEquipeEmployee(int $id, Array $data, int $idUser, LoggerInterface $logger): int
     {
         $conn = $this->getEntityManager()->getConnection();
-        $logger->debug("Appel de la procédure stockée ps_EmployeeEquipeUpdate avec les paramètres", ['Id' => $id, 'Type' => $data['Type'], 'IdEquipe' => $data['IdEquipe']]);
-        $sql = 'EXEC ps_EmployeeEquipeUpdate @Id = :Id, @Type = :Type, @IdEquipe = :IdEquipe';
+        $logger->debug("Appel de la procédure stockée ps_EmployeeEquipeUpdate avec les paramètres", ['Id' => $id, 'Type' => $data['Type'], 'IdEquipe' => $data['IdEquipe'], 'IdUser' => $idUser]);
+        $sql = 'EXEC ps_EmployeeEquipeUpdate @Id = :Id, @Type = :Type, @IdEquipe = :IdEquipe, @IdUser = :IdUser';
         $params = [
             'Id' => $id,
             'Type' => $data['Type'],
             'IdEquipe' => $data['IdEquipe'],
+            'IdUser' => $idUser,
         ];
 
         $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();

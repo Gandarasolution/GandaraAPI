@@ -258,7 +258,7 @@ class EmployeeController extends AbstractController
             return $this->json(['message' => 'Le champ "type" (SALARIE ou INTERIM) est obligatoire dans le body.'], 400);
         }
 
-        $lignesModifiees = $this->employeeRepository->setEquipeEmployee($id, $data, $logger);
+        $lignesModifiees = $this->employeeRepository->setEquipeEmployee($id, $data, $currentUserId, $logger);
 
         if ($lignesModifiees === 0) {
             return $this->json(['message' => 'Employé introuvable.'], 404);

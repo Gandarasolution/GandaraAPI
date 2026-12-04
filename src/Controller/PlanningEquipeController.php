@@ -46,7 +46,7 @@ class PlanningEquipeController extends AbstractController
     {
         $idPlanningVue = $request->headers->get('X-PlanningVue-Id');
 
-        $equipes = $this->repository->getAllEquipes((int) $idPlanningVue);
+        $equipes = $this->repository->getAllEquipes((int) $idPlanningVue, $user->getIdpersonnel());
         $equipes = $this->teamLockService->attachLockStatus($equipes, $user->getIdpersonnel());
 
         return $this->json(['data' => $equipes]);
