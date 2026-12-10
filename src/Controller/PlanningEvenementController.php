@@ -298,10 +298,6 @@ class PlanningEvenementController extends AbstractController
          $result = $this->planningEvenementRepository->updateEvent($id, $data, $user->getIdpersonnel());
 
          $logger->debug('Résultat de la mise à jour de l\'événement', ['result' => $result]);
-         if ($result['LignesModifiees'] === 0) {
-             // Pas d'erreur technique, mais l'ID n'existait pas
-             return $this->json(['message' => 'Événement introuvable.'], 404);
-         }
 
          $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
 
@@ -464,23 +460,15 @@ class PlanningEvenementController extends AbstractController
 
         $logger->debug('Résultat de la mise à jour de l\'événement via PS', ['result' => $eventResult]);
 
-        if ($eventResult['LignesModifiees'] === 0) {
-            return $this->json(['message' => 'Événement introuvable ou aucune modification effectuée.'], 404);
-        }
-
-        $returnData['appointment'] = $eventResult['data'];
+        $returnData['appointment'] = $eventResult;
 
         // Si le payload contient des données de ressource, tenter de mettre à jour la ressource associée
         $ressourceId = $data['IdPlanningRessource'] ?? ($data['Ressource']['IdPlanningRessource'] ?? null);
         if ($ressourceId !== null && isset($data['Ressource']) && is_array($data['Ressource'])) {
             $ressourceResult = $this->planningRessourceRepository->updateRessource((int)$ressourceId, $data['Ressource'], $logger, $user->getIdpersonnel());
-
-            if ($ressourceResult['LignesModifiees'] === 0) {
-                return $this->json(['message' => 'Ressource introuvable ou aucune modification effectuée.'], 404);
-            }
         }
         $logger->debug('Résultat de la mise à jour de la ressource via PS', ['result' => $ressourceResult]);
-        $returnData['ressources'] = $ressourceResult['data'];
+        $returnData['ressources'] = $ressourceResult;
 
         $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
         // La fonction delete() supprime instantanément la clé de Redis

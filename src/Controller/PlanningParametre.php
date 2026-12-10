@@ -5,6 +5,7 @@ namespace App\Controller;
 use App\Entity\Session;
 use App\Repository\ImageRepository;
 use App\Repository\PlanningParametreRespository;
+use App\Security\Voter\ParametreVoter;
 use Psr\Log\LoggerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -57,8 +58,10 @@ class PlanningParametre extends AbstractController
     #[OA\Parameter(name: 'idParametre', in: 'path', description: 'ID du paramètre à modifier', schema: new OA\Schema(type: 'string'))]
     #[OA\Response(response: 200, description: 'Paramètre modifié avec succès')]
     #[OA\Response(response: 400, description: 'Paramètre invalide')]
+    #[OA\Response(response: 403, description: 'Accès refusé')]
     #[OA\Response(response: 404, description: 'Paramètre non trouvé')]
     #[OA\Response(response: 500, description: 'Erreur interne du serveur')]
+    #[IsGranted(ParametreVoter::EDIT, message: 'Vous n\'avez pas la permission de modifier ce paramètre.')]
     public function setParametre(string $idParametre, #[CurrentUser] ?Session $user, Request $request): JsonResponse
     {
         if (empty($idParametre)) {
@@ -70,6 +73,19 @@ class PlanningParametre extends AbstractController
         $data = $request->toArray();
         $valeurParametre = $data['valeurParametre'] ?? null;
 
+        if ($idParametre === 'Planning.HeuresJournee' && (float)$valeurParametre > 10) {
+            return $this->json([
+                'success' => false,
+                'message' => 'La valeur du paramètre Planning.HeuresJournee ne peut pas dépasser 10',
+            ], 400);
+        }
+
+        if ($idParametre === 'Planning.HeuresJournee' && (float)$valeurParametre < 0) {
+            return $this->json([
+                'success' => false,
+                'message' => 'La valeur du paramètre Planning.HeuresJournee ne peut pas être négative',
+            ], 400);
+        }
 
         $result = $this->planningParametreRespository->setParametre($idParametre, $valeurParametre,  $user->getIdpersonnel());
 

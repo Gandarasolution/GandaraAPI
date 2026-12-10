@@ -119,17 +119,13 @@ class PlanningRessourceRepository extends ServiceEntityRepository
             'IdUser' => $idUser
         ];
 
-        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+        $row = $conn->executeQuery($sql, $params)->fetchAssociative();
 
-        $logger->debug('Résultat de la mise à jour de la ressource', ['result' => $result]);
+        $logger->debug('Résultat de la mise à jour de la ressource', ['result' => $row]);
 
-        if (empty($result)) {
+        if (!$row) {
             throw new \RuntimeException("La procédure stockée n'a retourné aucun résultat pour la ressource $id.");
         }
-
-        $row = $result[0];
-        $lignesModifiees = $row['LignesModifiees'];
-        unset($row['LignesModifiees']);
 
 
         $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
@@ -146,10 +142,7 @@ class PlanningRessourceRepository extends ServiceEntityRepository
         $row['Image'] = $image;
 
 
-        return [
-            'LignesModifiees' => $lignesModifiees,
-            'data'            => $row
-        ];
+        return $row;
 
     }
 

@@ -32,11 +32,15 @@ class PlanningTypesJourController extends AbstractController
     public function list(Request $request, LoggerInterface $logger, #[CurrentUser] Session $user): JsonResponse
     {
         $logger->debug("Récupération de TOUS les types de jour (sans filtres/pagination)");
-        $result = $this->typesJourRepository->getAllTypesJour();
+
+        $idPlanningVue = $request->query->get('idPlanningVue');
+
+        $result = $this->typesJourRepository->getTypesJour($idPlanningVue);
 
         return $this->json(['data' => $result]);
 
     }
+
 
     #[Route('/{id}/delete-impact', name: 'api_types_day_delete_impact', methods: ['GET'])]
     #[OA\Response(response: 200, description: 'Liste des types de jour')]
@@ -78,6 +82,21 @@ class PlanningTypesJourController extends AbstractController
 
     }
 
+    #[IsGranted('TYPES_JOUR_EDIT', message: 'Vous n\'avez pas la permission de réorganiser les types de jour.')]
+    #[Route('/reorder', name: 'api_types_day_reorder', methods: ['PUT'])]
+    #[OA\Response(response: 200, description: 'Réorganisation des types de jour')]
+    public function reorder(Request $request, LoggerInterface $logger, #[CurrentUser] Session $user): JsonResponse
+    {
+        $orderedDayTypes = $request->toArray()['orderedDayTypes'] ?? [];
+
+
+        $result = $this->typesJourRepository->reorderTypesJour($orderedDayTypes);
+
+        return $this->json(['data' => $result]);
+
+    }
+
+
 
     #[IsGranted('TYPES_JOUR_EDIT', message: 'Vous n\'avez pas la permission de mettre à jour un type de jour.')]
     #[Route('/{id}', name: 'api_types_day_update', methods: ['PUT'])]
@@ -101,6 +120,7 @@ class PlanningTypesJourController extends AbstractController
     }
 
 
+
     #[IsGranted('TYPES_JOUR_DELETE', message: 'Vous n\'avez pas la permission de supprimer un type de jour.')]
     #[Route('/{id}', name: 'api_types_day_remove', methods: ['DELETE'])]
     #[OA\Response(response: 200, description: 'Suppression d\'un type de jour')]
@@ -115,6 +135,8 @@ class PlanningTypesJourController extends AbstractController
         return $this->json(['data' => $result]);
 
     }
+
+
 
 
 }

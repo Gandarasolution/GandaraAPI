@@ -11,10 +11,11 @@ class PlanningTypesJourRepository
     public function __construct(private readonly Connection $connection)
     { }
 
-    public function getAllTypesJour(): array
+    public function getTypesJour(?int $idPlanningVue = null): array
     {
-        $sql = 'EXEC ps_PlanningTypeJourSelect';
-        $result = $this->connection->fetchAllAssociative($sql);
+        $sql = 'EXEC ps_PlanningTypeJourSelect @IdPlanningVue = ?';
+        $params = [$idPlanningVue];
+        $result = $this->connection->fetchAllAssociative($sql, $params);
 
         foreach ($result as &$row) {
             $row['isItalic'] = (bool) $row['isItalic'];
@@ -29,28 +30,28 @@ class PlanningTypesJourRepository
 
     public function addTypeJour(array $data): array
     {
-        $sql = 'EXEC ps_PlanningTypeJourInsert @Libelle = ?, @Code = ?, @CouleurFond = ?, @CouleurText = ?, @IsItalic = ?, @IsBold = ?';
+        $sql = 'EXEC ps_PlanningTypeJourInsert @Libelle = ?, @Code = ?, @CouleurFond = ?, @CouleurText = ?, @IsItalic = ?, @IsBold = ?, @IdPlanningVue = ?';
         $code =$this->toCamelCase($data['Libelle']);
         $this->connection->executeQuery($sql,
-            [$data['Libelle'], $code, $data['CouleurFond'], $data['CouleurTexte'], $data['isItalic'], $data['isBold']]
+            [$data['Libelle'], $code, $data['CouleurFond'], $data['CouleurTexte'], $data['isItalic'], $data['isBold'], $data['IdPlanningVue']]
         );
-        return $this->getAllTypesJour();
+        return $this->getTypesJour();
     }
 
     public function updateTypeJour(array $data): array
     {
-        $sql = 'EXEC ps_PlanningTypeJourUpdate @Libelle = ?, @Code = ?, @CouleurFond = ?, @CouleurText = ?, @IsItalic = ?, @IsBold = ?';
+        $sql = 'EXEC ps_PlanningTypeJourUpdate @Libelle = ?, @Code = ?, @CouleurFond = ?, @CouleurText = ?, @IsItalic = ?, @IsBold = ?, @IdPlanningVue = ?';
         $this->connection->executeQuery($sql,
-            [$data['Libelle'], $data['Id'], $data['CouleurFond'], $data['CouleurTexte'], $data['isItalic'], $data['isBold']]
+            [$data['Libelle'], $data['Id'], $data['CouleurFond'], $data['CouleurTexte'], $data['isItalic'], $data['isBold'], $data['IdPlanningVue'] ?? null]
         );
-        return $this->getAllTypesJour();
+        return $this->getTypesJour();
     }
 
     public function removeTypeJour(string $id, int $numberDayCheck): array
     {
         $sql = 'EXEC ps_PlanningTypeJourDelete @Code = ?, @NombreJour = ?';
         $this->connection->executeQuery($sql, [$id, $numberDayCheck]);
-        return $this->getAllTypesJour();
+        return $this->getTypesJour();
 
     }
 
@@ -91,4 +92,16 @@ class PlanningTypesJourRepository
         }
         return null;
     }
+
+    /**
+     * @param mixed $orderedDayTypes
+     * @return array
+     */
+    public function reorderTypesJour(mixed $orderedDayTypes): array
+    {
+        $sql = 'EXEC ps_PlanningTypeJourReorder @OrderedDayTypes = ?';
+        $this->connection->executeQuery($sql, [json_encode($orderedDayTypes)]);
+        return $this->getTypesJour();
+    }
+
 }

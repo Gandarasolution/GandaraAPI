@@ -7,6 +7,7 @@ use App\Repository\PlanningTypesJourRepository;
 use App\Repository\PlanningVueRepository;
 use App\Security\Voter\MobileDisplayVoter;
 use App\Security\Voter\NonWorkingDateVoter;
+use App\Security\Voter\PCDisplayVoter;
 use App\Security\Voter\VueChantierVoter;
 use App\Security\Voter\VuePlanningVoter;
 use App\Service\MercureNotificationService;
@@ -240,20 +241,23 @@ class PlanningVueController extends AbstractController
     #[OA\Response(response: 200, description: 'Liste des jours non travaillé du planning')]
     public function getNonWorkingDates(Request $request): JsonResponse
     {
-        $idPlanning = $request->headers->get('X-Planning-Id');
+        $typeJourCode = $request->query->get('typeJourCode');
 
-        if ($idPlanning === null || ($idPlanning !== null && (!is_numeric($idPlanning) || $idPlanning < 0))) {
-            $this->logger->debug('Le paramètre idPlanning doit être un entier positif. Valeur reçue: {idPlanning}', [
-                'idPlanning' => $idPlanning,
-            ]);
-            throw new BadRequestHttpException('Id du planning manquant');
+        $idPlanningVueParam = $request->query->get('idPlanningVue');
+        $idPlanningVue = null;
+
+        if ($idPlanningVueParam !== null && $idPlanningVueParam !== '') {
+            if (!is_numeric($idPlanningVueParam) || (int) $idPlanningVueParam < 0) {
+                throw new BadRequestHttpException('Le paramètre idPlanningVue doit être un entier positif');
+            }
+            $idPlanningVue = (int) $idPlanningVueParam;
         }
 
         $years = $request->query->get('years');
 
-        $nonWorkingDates = $this->planningVueRepository->getNonWorkingDates($idPlanning, $years);
+        $typesNonWorkingDates = $this->typesJourRepository->getTypesJour($idPlanningVue);
 
-        $typesNonWorkingDates = $this->typesJourRepository->getAllTypesJour();
+        $nonWorkingDates = $this->planningVueRepository->getNonWorkingDates($years, $idPlanningVue, $typeJourCode);
 
 
         return $this->json([
@@ -280,29 +284,30 @@ class PlanningVueController extends AbstractController
     /**
      * @throws Exception
      */
-    #[Route('/mobile/display', name: 'api_mobile_get', methods: ['GET'])]
-    #[OA\Response(response: 200, description: 'Récupération de la configuration mobile')]
-    public function getAffichageMobile(#[CurrentUser] Session $user) :JsonResponse{
+    #[Route('/mobile/settings', name: 'api_mobile_settings_get', methods: ['GET'])]
+    #[OA\Response(response: 200, description: 'Récupération des paramètres d\'affichage mobile')]
+    public function getAffichageSettingsMobileSettings(#[CurrentUser] Session $user, Request $request) :JsonResponse{
+
         $idPersonnel = $user->getIdpersonnel();
 
-        $result = $this->planningVueRepository->getAffichageMobile($idPersonnel, $this->logger);
+        $type = $request->query->get('typeEvenement');
+
+        $result = $this->planningVueRepository->getAffichage($idPersonnel, 'MOBILE', $type, $this->logger);
 
         return $this->json(['data' => $result]);
-
     }
 
 
-    /**
-     * @throws Exception
-     */
-    #[Route('/mobile/settings', name: 'api_mobile_settings_get', methods: ['GET'])]
-    #[OA\Response(response: 200, description: 'Récupération des paramètres d\'affichage mobile')]
-    #[IsGranted(MobileDisplayVoter::UPDATE, message: 'Vous n\'avez pas la permission de récupérer les paramètres d\'affichage mobile pour les modifier.')]
-    public function getAffichageSettingsMobileSettings(#[CurrentUser] Session $user) :JsonResponse{
+
+    #[Route('/pc/settings', name: 'api_PC_settings_get', methods: ['GET'])]
+    #[OA\Response(response: 200, description: 'Récupération des paramètres d\'affichage des événements sur PC')]
+    public function getAffichageSettingsPCSettings(#[CurrentUser] Session $user, Request $request) :JsonResponse{
 
         $idPersonnel = $user->getIdpersonnel();
 
-        $result = $this->planningVueRepository->getAffichageSettingsMobile($idPersonnel, $this->logger);
+        $type = $request->query->get('typeEvenement');
+
+        $result = $this->planningVueRepository->getAffichage($idPersonnel, 'PC', $type, $this->logger);
 
         return $this->json(['data' => $result]);
     }
@@ -361,7 +366,39 @@ class PlanningVueController extends AbstractController
             'payload'     => $jsonPayload
         ]);
 
-        $result = $this->planningVueRepository->getAffichageSettingsMobileSave($idPersonnel, $jsonPayload, $this->logger);
+        $typeEvenement = $request->query->get('typeEvenement');
+
+        if ($typeEvenement === null) {
+            throw new BadRequestHttpException('Type d\'événement manquant');
+        }
+
+        $result = $this->planningVueRepository->saveAffichageSettings($idPersonnel, $typeEvenement, $jsonPayload, 'MOBILE', $this->logger);
+
+        return $this->json(['data' => $result]);
+
+
+    }
+
+
+    #[Route('/pc/save', name: 'api_pc_settings_post', methods: ['POST'])]
+    #[IsGranted(PCDisplayVoter::UPDATE, message: 'Vous n\'avez pas la permission de modifier les paramètres d\'affichage PC.')]
+    public function getAffichageSettingsPcSettingsSave(#[CurrentUser] Session $user, Request $request): JsonResponse
+    {
+        $idPersonnel = $user->getIdpersonnel();
+        $jsonPayload = $request->getContent();
+
+        $this->logger->info('Requête API de sauvegarde de l\'affichage PC reçue', [
+            'idPersonnel' => $idPersonnel,
+            'payload'     => $jsonPayload
+        ]);
+
+        $typeEvenement = $request->query->get('typeEvenement');
+
+        if ($typeEvenement === null) {
+            throw new BadRequestHttpException('Type d\'événement manquant');
+        }
+
+        $result = $this->planningVueRepository->saveAffichageSettings($idPersonnel, $typeEvenement, $jsonPayload, 'PC', $this->logger);
 
         return $this->json(['data' => $result]);
 
@@ -426,7 +463,7 @@ class PlanningVueController extends AbstractController
 
         $data = $request->toArray();
 
-        $result = $this->planningVueRepository->createNonWorkingDates($data, $idPlanning, $logger);
+        $result = $this->planningVueRepository->createNonWorkingDates($data, $logger);
 
         $this->notifier->notifyPlanningChange(
             $idPlanning,
@@ -627,7 +664,7 @@ class PlanningVueController extends AbstractController
 
     #[Route('/non-working-dates/{id}', name: 'api_non_working_dates_put', methods: ['PUT'])]
     #[IsGranted(NonWorkingDateVoter::EDIT_DATE, message: 'Vous n\'avez pas la permission de modifier cette date.')]
-    public function setDates(int $id, LoggerInterface $logger, Request $request): JsonResponse
+    public function setDates(int $id, LoggerInterface $logger, Request $request, #[CurrentUser] Session $user): JsonResponse
     {
         $idPlanning = $request->headers->get('X-Planning-Id');
         if (!$idPlanning) {
@@ -641,7 +678,14 @@ class PlanningVueController extends AbstractController
             'data' => $data,
         ]);
 
-       $this->planningVueRepository->setDate($id, $data, $idPlanning, $logger);
+       $this->planningVueRepository->setDate($id, $data, $logger);
+
+       $this->notifier->notifyPlanningChange(
+            $idPlanning,
+            'EDIT_NON_WORKING_DAY',
+            $user->getIdpersonnel(),
+            ['date' => $data['nonWorkingDate'], 'id' => $id, 'typeJourCode' => $data['typeJourCode']]
+        );
 
         return $this->json([ 'message' => 'Vue mise à jour avec succès.'], 200);
 

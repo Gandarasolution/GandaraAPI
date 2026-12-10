@@ -64,6 +64,7 @@ class PlanningEvenementRepository extends ServiceEntityRepository
         $this->logger->debug('Locks retrieved from cache: ' . json_encode($locks));
 
         $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        $baseImageUrl = 'http://localhost:8000' . $baseImageUrl;
         $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
         foreach($data as $row){
@@ -325,7 +326,7 @@ class PlanningEvenementRepository extends ServiceEntityRepository
         }
 
 
-        return ['LignesModifiees' => $result[0]['LignesModifiees'], 'data' => $structuredData];
+        return $structuredData;
     }
 
     /**
