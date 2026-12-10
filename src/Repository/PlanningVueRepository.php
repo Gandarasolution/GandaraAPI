@@ -10,312 +10,344 @@ use Doctrine\DBAL\Exception;
 use Monolog\Logger;
 use Psr\Log\LoggerInterface;
 use Symfony\Bundle\SecurityBundle\Security;
+use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Contracts\Cache\CacheInterface;
 
 
 class PlanningVueRepository extends ServiceEntityRepository
 {
 
-    public function __construct(ManagerRegistry $registry, private CacheInterface $cache, private Security $security)
+    public function __construct(
+        ManagerRegistry $registry,
+        private CacheInterface $cache,
+        private Security $security,
+        private UrlGeneratorInterface $router,
+        private LoggerInterface $logger
+    )
     {
         parent::__construct($registry, PlanningVue::class);
     }
 
-    public function getConfigUser(int $idSession, int $idPlanning)
+    /**
+     * @throws Exception
+     */
+    public function getConfigUser(int $idSession, int $idPlanning): array
     {
         $currentUser = $this->security->getUser();
         $currentUserId = $currentUser?->getUserIdentifier();
 
-        try {
 
-            $conn = $this->getEntityManager()->getConnection();
-            $sql = 'EXEC ps_PlanningVueSelect @IdPlanning = :IdPlanning, @IdSession = :IdSession';
-            $params = [
-                'IdPlanning' => $idPlanning,
-                'IdSession' => $idSession,
-            ];
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningVueSelect @IdPlanning = :IdPlanning, @IdSession = :IdSession';
+        $params = [
+            'IdPlanning' => $idPlanning,
+            'IdSession' => $idSession,
+        ];
 
-            $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
 
-            $structuredData = [];
+        $structuredData = [];
 
-            foreach ($result as $row) {
-                $idVue = (int)$row['IdPlanningVue'];
-                $isLocked = false;
-                $cacheKey = 'edit_config_' . $idVue;
+        $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
-                $cacheItem = $this->cache->getItem($cacheKey);
+        foreach ($result as $row) {
+            $idVue = (int)$row['IdPlanningVue'];
+            $isLocked = false;
+            $cacheKey = 'edit_config_' . $idVue;
 
-                if ($cacheItem->isHit()) {
-                    $ownerId = $cacheItem->get();
+            $cacheItem = $this->cache->getItem($cacheKey);
 
-                    // Est-ce que le propriétaire du verrou est différent de moi ?
-                    // (Si ownerId === currentUserId, c'est mon verrou, donc ce n'est pas locked pour moi)
-                    if ($ownerId !== $currentUserId) {
-                        $isLocked = true;
-                    }
+            if ($cacheItem->isHit()) {
+                $ownerId = $cacheItem->get();
+
+                if ($ownerId !== $currentUserId) {
+                    $isLocked = true;
                 }
+            }
 
-                $structuredData[] = [
-                    'IdPlanningVue' => $idVue,
-                    'DescriptionPlanningVue' => $row['DescriptionPlanningVue'],
-                    'LibellePlanningVue' => $row['LibellePlanningVue'],
-                    'Group' =>[
-                        'ChampsPremierGroupePlanningVue' => $row['ChampsPremierGroupePlanningVue'],
-                        'ChampsDeuxiemeGroupePlanningVue' => $row['ChampsDeuxiemeGroupePlanningVue']
-                    ],
-                    'IdPlanningImage' => $row['IdPlanningImage'],
-                    'isLocked' => $isLocked,
+            $image = null;
+            if (!empty($row['IdPlanningImage'])) {
+                $image = [
+                    'image' => $baseImageUrl . $row['IdPlanningImage'],
+                    'id' => $row['IdPlanningImage']
                 ];
             }
 
-
-
-            return ['Configs' => $structuredData];
-        } catch (Exception $e) {
-            throw new \Exception('Erreur lors de la récupération des configurations pour l\'utilisateur ' . $idSession . ': ' . $e->getMessage());
-        }
-    }
-
-    public function getNonWorkingDates(int $idPlanning){
-
-        try {
-            $conn = $this->getEntityManager()->getConnection();
-
-            $sql = 'EXEC ps_PlanningJourNonTravailleSelect @IdPlanning = :IdPlanning';
-            $params = [
-                'IdPlanning' => $idPlanning,
+            $structuredData[] = [
+                'IdPlanningVue' => $idVue,
+                'DescriptionPlanningVue' => $row['DescriptionPlanningVue'],
+                'LibellePlanningVue' => $row['LibellePlanningVue'],
+                'Group' => [
+                    'ChampsPremierGroupePlanningVue' => $row['ChampsPremierGroupePlanningVue'],
+                    'ChampsDeuxiemeGroupePlanningVue' => $row['ChampsDeuxiemeGroupePlanningVue']
+                ],
+                'PlanningVueImage' => $image,
+                'isLocked' => $isLocked,
             ];
-            $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
-
-            return $result;
-        }catch (Exception $e){
-            throw new \Exception('Erreur lors de la récupération des jours non travaillés pour le planning ' . $idPlanning . ': ' . $e->getMessage());
         }
+
+
+        return ['Configs' => $structuredData];
     }
 
+
+    /**
+     * @throws Exception
+     */
+    public function getNonWorkingDates(int $idPlanning, string|null $years): array
+    {
+
+        $conn = $this->getEntityManager()->getConnection();
+
+        $sql = 'EXEC ps_PlanningJourNonTravailleSelect @IdPlanning = :IdPlanning, @Years = :Years';
+        $params = [
+            'IdPlanning' => $idPlanning,
+            'Years' => $years,
+        ];
+        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+        return $result;
+
+    }
+
+    /**
+     * @throws Exception
+     */
     public function createNonWorkingDates(array $data, mixed $IdPlanning, LoggerInterface $logger)
     {
-        try {
 
-            $date = new \DateTime()->setTimestamp((int)($data['nonWorkingDate'] / 1000));
+        $date = new \DateTime()->setTimestamp((int)($data['nonWorkingDate'] / 1000));
 
-            $conn = $this->getEntityManager()->getConnection();
-            $sql = 'EXEC ps_PlanningJourNonTravailleInsert @IdPlanning = :IdPlanning, @DatePlanningJourNontravaille = :DatePlanningJourNontravaille';
-            $params = [
-                'IdPlanning' => $IdPlanning,
-                'DatePlanningJourNontravaille' => $date,
-            ];
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningJourNontravailleUpdateInsert @IdPlanning = :IdPlanning, @DatePlanningJourNontravaille = :DatePlanningJourNontravaille, @TypeJourCode = :TypeJourCode';
+        $dbResult = $conn->executeQuery($sql, [
+            'IdPlanning' => $IdPlanning,
+            'DatePlanningJourNontravaille' => $date->format('Y-m-d\TH:i:s'), // Plus sûr en SQL
+            'TypeJourCode' => $data['typeJourCode'],
+        ])->fetchAllAssociative();
 
-            $result = $conn->executeQuery($sql, $params)->fetchAllAssociative()[0];
-
-
-            if ((int)$result['LignesInserees'] === 0){
-                throw new \Exception('Aucun jour non travaillé n\'a été ajouté. Veuillez vérifier les données fournies.');
-            }
-
-            $logger->debug(json_encode($result));
-
-            return $result['NouvelId'];
-        } catch (Exception $e) {
-            throw new \Exception('Une erreur est survenue lors de la création du jour non travaillé: ' . $e->getMessage());
+        if (empty($dbResult)) {
+            throw new \RuntimeException("La procédure d'insertion du jour non travaillé n'a rien retourné.", 500);
         }
+
+        $result = $dbResult[0];
+
+        if ((int)$result['LignesInserees'] === 0) {
+            throw new BadRequestHttpException("Aucun jour non travaillé n'a été ajouté. Veuillez vérifier les données fournies.");
+        }
+
+        $logger->debug(json_encode($result));
+
+        return $result['NouvelId'];
     }
 
-    public function deleteNonWorkingDates(int $idDate)
+    /**
+     * @throws Exception
+     */
+    public function deleteNonWorkingDates(int $idDate): array
     {
-        try {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningJourNonTravailleDelete @IdDate = :IdDate';
+        $dbResult = $conn->executeQuery($sql, ['IdDate' => $idDate])->fetchAllAssociative();
 
-            $conn = $this->getEntityManager()->getConnection();
-            $sql = 'EXEC ps_PlanningJourNonTravailleDelete @IdDate = :IdDate';
-            $params = [
-                'IdDate' => $idDate,
-            ];
-
-            $result = $conn->executeQuery($sql, $params)->fetchAllAssociative()[0];
-
-            if (['LignesSupprimee'] === 0){
-                throw new \Exception('Aucun jour non travaillé n\'a été supprimé. Veuillez vérifier les données fournies.');
-            }
-
-            return ['message' => 'Jour non travaillé ajouté avec succès.', 'LignesSupprimee' => $result, 'date' => $result['DatePlanningJourNontravaille']];
-        } catch (Exception $e) {
-            throw new \Exception('Erreur lors de la suppression d\'un jour non travaillé:: ' . $e->getMessage());
+        if (empty($dbResult)) {
+            throw new \RuntimeException("La procédure de suppression du jour non travaillé n'a rien retourné.", 500);
         }
+
+        $result = $dbResult[0];
+
+        if (!isset($result['LignesSupprimee']) || (int)$result['LignesSupprimee'] === 0) {
+            throw new NotFoundHttpException("Aucun jour non travaillé n'a été supprimé (ID introuvable).");
+        }
+
+
+        return ['LignesSupprimee' => $result, 'date' => $result['DatePlanningJourNontravaille']];
     }
 
 
-    public function getLastVue(Session $user, int $idPlanning)
+    /**
+     * @throws Exception
+     */
+    public function getLastVue(Session $user, int $idPlanning): array
     {
         $conn = $this->getEntityManager()->getConnection();
         $idPersonnel = $user->getIdpersonnel();
 
-        try {
-            // 1. Tente de récupérer la dernière vue de l'utilisateur
-            $sqlPref = 'EXEC ps_ParametreSelect @IdParametre = \'Planning.DerniereVue\', @IdPersonnel = :IdPersonnel, @Mode = 2';
-            $prefResult = $conn->executeQuery($sqlPref, ['IdPersonnel' => $idPersonnel])->fetchAssociative();
+        // 1. Tente de récupérer la dernière vue de l'utilisateur
+        $sqlPref = 'EXEC ps_ParametreSelect @IdParametre = \'Planning.DerniereVue\', @IdPersonnel = :IdPersonnel, @Mode = 2';
+        $prefResult = $conn->executeQuery($sqlPref, ['IdPersonnel' => $idPersonnel])->fetchAssociative();
 
-            // 2. Si une préférence est trouvée, on vérifie qu'elle existe toujours
-            if ($prefResult && isset($prefResult['ValeurParametre'])) {
-                $sqlCheck = 'SELECT IdPlanningVue FROM PlanningVue WHERE IdPlanningVue = :idPlanningVue';
-                $existingVue = $conn->executeQuery($sqlCheck, ['idPlanningVue' => $prefResult['ValeurParametre']])->fetchAssociative();
+        // 2. Si une préférence est trouvée, on vérifie qu'elle existe toujours
+        if ($prefResult && isset($prefResult['ValeurParametre'])) {
+            $sqlCheck = 'SELECT IdPlanningVue FROM PlanningVue WHERE IdPlanningVue = :idPlanningVue';
+            $existingVue = $conn->executeQuery($sqlCheck, ['idPlanningVue' => $prefResult['ValeurParametre']])->fetchAssociative();
 
-                // Si elle existe, on retourne directement le résultat (Fin de la fonction)
-                if ($existingVue) {
-                    return $existingVue;
-                }
+            // Si elle existe, on retourne directement le résultat (Fin de la fonction)
+            if ($existingVue) {
+                return $existingVue;
             }
-
-            // 3. FALLBACK : Si on arrive ici, c'est qu'il n'y a pas de préférence OU qu'elle a été supprimée.
-            // On exécute la requête de secours (écrite une seule fois).
-            $sqlFallback = 'EXEC ps_PlanningVueSelect @IdPlanning = :idPlanning, @IdSession = :idPersonnel';
-
-            $vuesDisponibles = $conn->executeQuery($sqlFallback, [
-                'idPlanning' => $idPlanning,
-                'idPersonnel' => $idPersonnel,
-            ])->fetchAllAssociative();
-
-            // Si vraiment aucune vue n'est dispo, on lève l'exception
-            if (!$vuesDisponibles) {
-                throw new \Exception(sprintf("Aucune vue disponible pour l'utilisateur %d et le planning %d", $idPersonnel, $idPlanning));
-            }
-
-            return $vuesDisponibles;
-
-        } catch (\Throwable $e) {
-            // On attrape \Throwable (qui inclut les erreurs PDO et exceptions) pour être plus large
-            throw new \Exception(sprintf("Erreur lors de la récupération de la vue pour l'utilisateur %d : %s", $idPersonnel, $e->getMessage()));
         }
+
+        // 3. FALLBACK : Si on arrive ici, c'est qu'il n'y a pas de préférence OU qu'elle a été supprimée.
+        // On exécute la requête de secours (écrite une seule fois).
+        $sqlFallback = 'EXEC ps_PlanningVueSelect @IdPlanning = :idPlanning, @IdSession = :idPersonnel';
+
+        $vuesDisponibles = $conn->executeQuery($sqlFallback, [
+            'idPlanning' => $idPlanning,
+            'idPersonnel' => $idPersonnel,
+        ])->fetchAllAssociative();
+
+        // Si vraiment aucune vue n'est dispo, on lève l'exception
+        if (!$vuesDisponibles) {
+            throw new NotFoundHttpException("Aucune vue disponible pour l'utilisateur");
+        }
+
+        return $vuesDisponibles;
+
     }
 
-    public function setLastVue(Session $user, int $idVue)
+    /**
+     * @throws Exception
+     */
+    public function setLastVue(Session $user, int $idVue): void
     {
         $sql = 'EXEC ps_ParametreSessionInsertUpdate @IdParametre = \'Planning.DerniereVue\', @IdPersonnel = :IdPersonnel, @ValeurParametreSession = :ValeurParametreSession';
         $conn = $this->getEntityManager()->getConnection();
 
-        try {
-            $conn->executeQuery($sql, [
-                'IdPersonnel' => $user->getIdpersonnel(),
-                'ValeurParametreSession' => $idVue,
-            ]);
-        } catch (Exception $e) {
-            throw new \Exception('Erreur lors de la mise à jour de la dernière vue pour l\'utilisateur ' . $user->getIdpersonnel() . ': ' . $e->getMessage());
-        }
+        $conn->executeQuery($sql, [
+            'IdPersonnel' => $user->getIdpersonnel(),
+            'ValeurParametreSession' => $idVue,
+        ]);
     }
 
-    public function getVue(int $id, LoggerInterface $logger)
+    /**
+     * @throws Exception
+     */
+    public function getVue(int $id, LoggerInterface $logger): array
     {
         $sql = 'EXEC ps_PlanningVueFiltreListeSelect @IdPlanningVue = :IdPlanningVue';
         $conn = $this->getEntityManager()->getConnection();
 
-        try {
-            $result = $conn->executeQuery($sql, ['IdPlanningVue' => $id])->fetchAllAssociative();
+        $result = $conn->executeQuery($sql, ['IdPlanningVue' => $id])->fetchAllAssociative();
 
-            $logger->debug('Résultat de la requête pour l\'ID ' . $id . ': ' . json_encode($result));
+        $logger->debug('Résultat de la requête pour l\'ID ' . $id . ': ' . json_encode($result));
 
-            if (!$result) {
-                throw new \Exception('Auncun type de filtre trouvé pour cette vue: ' . $id);
-            }
-            $structuredData = [];
+        if (!$result) {
+            throw new NotFoundHttpException('Auncun type de filtre trouvé pour cette vue: ' . $id);
+        }
+        $structuredData = [];
 
-            foreach ($result as $row) {
-                $sql = 'EXEC ps_PlanningVueFiltreValeurSelect @IdPlanningVue = :IdPlanningVue, @IdFiltre = :IdFiltre, @EstFiltreGandara = :EstFiltreGandara';
-                $logger->debug('Row ' . ' : ' . json_encode($row));
-                $params = [
-                    'IdPlanningVue' => $id,
-                    'IdFiltre' => $row['IdTypeFiltre'],
-                    'EstFiltreGandara' => $row['EstFiltreGandara'],
-                ];
-
-                $values = $conn->executeQuery($sql, $params)->fetchAllAssociative();
-
-                $logger->debug('Valeurs pour le filtre ' . $row['NomFiltre'] . ': ' . json_encode($values));
-                $logger->debug('Row ' . ' : ' . json_encode($row));
-                $structuredData[] = [
-                    'IdFiltre' => $row['IdTypeFiltre'],
-                    'LibelleFiltre' => $row['NomFiltre'],
-                    'EstFiltreGandara' => $row['EstFiltreGandara'] === 1,
-                    'Valeurs' => $values,
-                ];
-
-            }
-
-            if ($id === 0){
-                return ['filtrePerso' => $structuredData, 'planningVue' => [
-                    'IdPlanningVue' => 0,
-                    'DescriptionPlanningVue' => '',
-                    'LibellePlanningVue' => '',
-                    'Group' =>[
-                        'ChampsPremierGroupePlanningVue' => '',
-                        'ChampsDeuxiemeGroupePlanningVue' => ''
-                    ],
-                    'chantierEvenement' => false,
-                    'paieEvenement' => false,
-                    'persoEvenement' => false,
-                    'IdPlanningImage' => null,
-                    'isLocked' => false,
-                ]];
-            }
-            $sql = 'SELECT * FROM PlanningVue WHERE IdPlanningVue = :IdPlanningVue';
+        foreach ($result as $row) {
+            $sql = 'EXEC ps_PlanningVueFiltreValeurSelect @IdPlanningVue = :IdPlanningVue, @IdFiltre = :IdFiltre, @EstFiltreGandara = :EstFiltreGandara';
+            $logger->debug('Row ' . ' : ' . json_encode($row));
             $params = [
                 'IdPlanningVue' => $id,
+                'IdFiltre' => $row['IdTypeFiltre'],
+                'EstFiltreGandara' => $row['EstFiltreGandara'],
             ];
-            $result = $conn->executeQuery($sql, $params)->fetchAssociative();
 
-            $structurePlanningVue = [
-                'IdPlanningVue' => $id,
-                'DescriptionPlanningVue' => $result['DescriptionPlanningVue'],
-                'LibellePlanningVue' => $result['LibellePlanningVue'],
-                'Group' =>[
-                    'ChampsPremierGroupePlanningVue' => $result['ChampsPremierGroupePlanningVue'],
-                    'ChampsDeuxiemeGroupePlanningVue' => $result['ChampsDeuxiemeGroupePlanningVue']
+            $values = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+            $logger->debug('Valeurs pour le filtre ' . $row['NomFiltre'] . ': ' . json_encode($values));
+            $logger->debug('Row ' . ' : ' . json_encode($row));
+            $structuredData[] = [
+                'IdFiltre' => $row['IdTypeFiltre'],
+                'LibelleFiltre' => $row['NomFiltre'],
+                'EstFiltreGandara' => $row['EstFiltreGandara'] === 1,
+                'Valeurs' => $values,
+            ];
+
+        }
+
+        if ($id === 0) {
+            return ['filtrePerso' => $structuredData, 'planningVue' => [
+                'IdPlanningVue' => 0,
+                'DescriptionPlanningVue' => '',
+                'LibellePlanningVue' => '',
+                'Group' => [
+                    'ChampsPremierGroupePlanningVue' => '',
+                    'ChampsDeuxiemeGroupePlanningVue' => ''
                 ],
-                'chantierEvenement' => $result['FiltreChantierPlanningVue'] === 1,
-                'paieEvenement' => $result['FiltreSocialPlanningVue'] === 1,
-                'persoEvenement' => $result ['FiltreAutresPlanningVue'] === 1,
-                'IdPlanningImage' => $result['IdPlanningImage'],
+                'chantierEvenement' => false,
+                'paieEvenement' => false,
+                'persoEvenement' => false,
+                'IdPlanningImage' => null,
                 'isLocked' => false,
-            ];
+            ]];
+        }
+        $sql = 'SELECT * FROM PlanningVue WHERE IdPlanningVue = :IdPlanningVue';
+        $params = [
+            'IdPlanningVue' => $id,
+        ];
+        $result = $conn->executeQuery($sql, $params)->fetchAssociative();
 
-            $sql = 'SELECT S.Id, S.Nom
+        $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        $baseImageUrl = str_replace('999999', '', $baseImageUrl);
+
+        $image = null;
+        if (!empty($result['IdPlanningImage'])) {
+            $image = [
+                'image' => $baseImageUrl . $result['IdPlanningImage'],
+                'id' => $result['IdPlanningImage']
+            ];
+        }
+
+        $structurePlanningVue = [
+            'IdPlanningVue' => $id,
+            'DescriptionPlanningVue' => $result['DescriptionPlanningVue'],
+            'LibellePlanningVue' => $result['LibellePlanningVue'],
+            'Group' => [
+                'ChampsPremierGroupePlanningVue' => $result['ChampsPremierGroupePlanningVue'],
+                'ChampsDeuxiemeGroupePlanningVue' => $result['ChampsDeuxiemeGroupePlanningVue']
+            ],
+            'chantierEvenement' => $result['FiltreChantierPlanningVue'] === 1,
+            'paieEvenement' => $result['FiltreSocialPlanningVue'] === 1,
+            'persoEvenement' => $result ['FiltreAutresPlanningVue'] === 1,
+            'PlanningVueImage' => $image,
+            'isLocked' => false,
+        ];
+
+        $sql = 'SELECT S.Id, S.Nom
                     FROM PlanningVueAttribution
                     LEFT JOIN v_Personnel S ON S.Id = PlanningVueAttribution.IdSession
                     WHERE IdPlanningVue = :IdPlanningVue
                     ';
-            $params = [
-                'IdPlanningVue' => $id,
-            ];
-            $utilisateursAutorises = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+        $params = [
+            'IdPlanningVue' => $id,
+        ];
+        $utilisateursAutorises = $conn->executeQuery($sql, $params)->fetchAllAssociative();
 
-            return ['filtrePerso' => $structuredData, 'planningVue' => $structurePlanningVue, 'utilisateursAutorises' => $utilisateursAutorises];
+        return ['filtrePerso' => $structuredData, 'planningVue' => $structurePlanningVue, 'utilisateursAutorises' => $utilisateursAutorises];
 
-        } catch (Exception $e) {
-            throw new \Exception('Erreur lors de la récupération de la vue pour l\'ID ' . $id . ': ' . $e->getMessage());
-        }
     }
 
-    public function setVue(int $id, array $planningVue, array $filtrePerso, array $utilisateursAutorises, LoggerInterface $logger)
+    /**
+     * =     *@throws \Throwable
+     */
+    public function setVue(int $id, array $planningVue, array $filtrePerso, array $utilisateursAutorises, LoggerInterface $logger): array
     {
         $conn = $this->getEntityManager()->getConnection();
 
         $jsonUsers = json_encode($utilisateursAutorises);
         $logger->debug('Mise à jour de la vue avec les données: ' . json_encode($planningVue) . ', filtres: ' . json_encode($filtrePerso) . ', utilisateurs: ' . $jsonUsers);
-        try {
-            $conn->beginTransaction();
 
+        return $conn->transactional(function ($conn) use ($id, $planningVue, $filtrePerso, $jsonUsers, $logger) {
             // Mise à jour de la vue
             $sqlSetplanningVue = '
-                EXEC ps_PlanningVueUpdateInsert
-                @IdPlanningVue = :IdPlanningVue,
-                @DescriptionPlanningVue = :DescriptionPlanningVue,
-                @LibellePlanningVue = :LibellePlanningVue,
-                @ChampsPremierGroupePlanningVue = :ChampsPremierGroupePlanningVue,
-                @ChampsDeuxiemeGroupePlanningVue = :ChampsDeuxiemeGroupePlanningVue,
-                @FiltreChantierPlanningVue = :FiltreChantierPlanningVue,
-                @FiltreSocialPlanningVue = :FiltreSocialPlanningVue,
-                @FiltreAutresPlanningVue = :FiltreAutresPlanningVue,
-                @IdPlanningImage = :IdPlanningImage,
-                @JsonUtilisateurs = :JsonUtilisateurs';
+                    EXEC ps_PlanningVueUpdateInsert
+                    @IdPlanningVue = :IdPlanningVue,
+                    @DescriptionPlanningVue = :DescriptionPlanningVue,
+                    @LibellePlanningVue = :LibellePlanningVue,
+                    @ChampsPremierGroupePlanningVue = :ChampsPremierGroupePlanningVue,
+                    @ChampsDeuxiemeGroupePlanningVue = :ChampsDeuxiemeGroupePlanningVue,
+                    @FiltreChantierPlanningVue = :FiltreChantierPlanningVue,
+                    @FiltreSocialPlanningVue = :FiltreSocialPlanningVue,
+                    @FiltreAutresPlanningVue = :FiltreAutresPlanningVue,
+                    @IdPlanningImage = :IdPlanningImage,
+                    @JsonUtilisateurs = :JsonUtilisateurs';
 
             $conn->executeQuery($sqlSetplanningVue, [
                 'IdPlanningVue' => $id,
@@ -343,45 +375,57 @@ class PlanningVueRepository extends ServiceEntityRepository
                 ]);
             }
 
-            $conn->commit();
-
             $sql = 'SELECT * FROM PlanningVue WHERE IdPlanningVue = :IdPlanningVue';
             $params = [
                 'IdPlanningVue' => $id,
             ];
             $result = $conn->executeQuery($sql, $params)->fetchAssociative();
+            if (!$result) {
+                throw new NotFoundHttpException("Impossible de relire la vue après sa mise à jour.");
+            }
+
+            $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+            $baseImageUrl = str_replace('999999', '', $baseImageUrl);
+
+            $image = null;
+            if (!empty($result['IdPlanningImage'])) {
+                $image = [
+                    'image' => $baseImageUrl . $result['IdPlanningImage'],
+                    'id' => $result['IdPlanningImage']
+                ];
+            }
+
 
             $structurePlanningVue = [
                 'IdPlanningVue' => $id,
                 'DescriptionPlanningVue' => $result['DescriptionPlanningVue'],
                 'LibellePlanningVue' => $result['LibellePlanningVue'],
-                'Group' =>[
+                'Group' => [
                     'ChampsPremierGroupePlanningVue' => $result['ChampsPremierGroupePlanningVue'],
                     'ChampsDeuxiemeGroupePlanningVue' => $result['ChampsDeuxiemeGroupePlanningVue']
                 ],
-                'IdPlanningImage' => $result['IdPlanningImage'],
+                'PlanningVueImage' => $image,
                 'isLocked' => false,
             ];
 
             return $structurePlanningVue;
-
-        } catch (Exception $e) {
-            $conn->rollBack();
-            throw new \Exception('Erreur lors de la mise à jour de la vue: ' . $e->getMessage());
-        }
-
+        });
 
     }
 
+    /**
+     * @throws \Throwable
+     */
     public function createVue(array $planningVue, array $filtrePerso, array $utilisateursAutorises, string $idPlanning, int $idUser, LoggerInterface $logger)
     {
         $conn =  $this->getEntityManager()->getConnection();
 
-        $jsonUsers = json_encode($utilisateursAutorises);
-        try {
+        $logger->debug('Mise à jour de la vue avec les données: ' . json_encode($planningVue) . ', filtres: ' . json_encode($filtrePerso) . ', utilisateurs: ' . json_encode($utilisateursAutorises));
+
+        return $conn->transactional(function ($conn) use ($planningVue, $filtrePerso, $utilisateursAutorises, $idPlanning, $idUser, $logger) {
             $sql = 'EXEC ps_PlanningVueUpdateInsert @IdPlanning = :IdPlanning, @IdSession = :IdSession, @DescriptionPlanningVue = :DescriptionPlanningVue, @LibellePlanningVue = :LibellePlanningVue, @ChampsPremierGroupePlanningVue = :ChampsPremierGroupePlanningVue, @ChampsDeuxiemeGroupePlanningVue = :ChampsDeuxiemeGroupePlanningVue, @FiltreChantierPlanningVue = :FiltreChantierPlanningVue, @FiltreSocialPlanningVue = :FiltreSocialPlanningVue, @FiltreAutresPlanningVue = :FiltreAutresPlanningVue, @IdPlanningImage = :IdPlanningImage, @JsonUtilisateurs = :JsonUtilisateurs';
 
-            $conn->beginTransaction();
+            $jsonUsers = json_encode($utilisateursAutorises);
 
             $params = [
                 'IdPlanning' => $idPlanning,
@@ -389,7 +433,7 @@ class PlanningVueRepository extends ServiceEntityRepository
                 'DescriptionPlanningVue' => $planningVue['DescriptionPlanningVue'],
                 'LibellePlanningVue' => $planningVue['LibellePlanningVue'],
                 'ChampsPremierGroupePlanningVue' => $planningVue['Group']['ChampsPremierGroupePlanningVue'],
-                'ChampsDeuxiemeGroupePlanningVue' => $planningVue['Group']['ChampsDeuxiemeGroupePlanningVue'],
+                'ChampsDeuxiemeGroupePlanningVue' => $planningVue['Group']['ChampsDeuxiemeGroupePlanningVue'] ?? NULL,
                 'FiltreChantierPlanningVue' => $planningVue['chantierEvenement'] ? 1 : 0,
                 'FiltreSocialPlanningVue' => $planningVue['paieEvenement'] ? 1 : 0,
                 'FiltreAutresPlanningVue' => $planningVue['persoEvenement'] ? 1 : 0,
@@ -401,8 +445,7 @@ class PlanningVueRepository extends ServiceEntityRepository
             $logger->debug('Résultat de la création de la vue: ' . json_encode($result));
 
             if ($result === false) {
-                // Si tu arrives ici sans que le THROW n'ait déclenché d'Exception
-                return['error' => 1, 'message' => 'Échec de la création en base de données.'];
+                throw new \RuntimeException("La création de la vue a échoué (aucun retour de la procédure).");
             }
 
             $newId = $result['IdPlanningVue'];
@@ -411,7 +454,7 @@ class PlanningVueRepository extends ServiceEntityRepository
                 'IdPlanningVue' => (int)$newId,
                 'DescriptionPlanningVue' => $result['DescriptionPlanningVue'],
                 'LibellePlanningVue' => $result['LibellePlanningVue'],
-                'Group' =>[
+                'Group' => [
                     'ChampsPremierGroupePlanningVue' => $result['ChampsPremierGroupePlanningVue'],
                     'ChampsDeuxiemeGroupePlanningVue' => $result['ChampsDeuxiemeGroupePlanningVue']
                 ],
@@ -420,68 +463,603 @@ class PlanningVueRepository extends ServiceEntityRepository
             ];
 
             foreach ($filtrePerso as $filtre) {
+                $valeursFormatees = array_map(function ($val) {
+                    return "'" . $val . "'";
+                }, $filtre['Valeurs']);
+                $valeurFiltre = implode(', ', $valeursFormatees);
+
                 $logger->debug('Mise à jour du filtre: ' . json_encode($filtre));
                 $sqlSetFilterPerso = 'EXEC ps_PlanningVueFiltreInsertUpdateDelete @IdPlanningVue = :IdPlanningVue, @IdFiltre = :IdFiltre, @EstFiltreGandara = :EstFiltreGandara, @ValeurFiltre = :ValeurFiltre';
                 $conn->executeQuery($sqlSetFilterPerso, [
                     'IdPlanningVue' => $newId,
                     'IdFiltre' => $filtre['IdFiltre'],
                     'EstFiltreGandara' => $filtre['EstFiltreGandara'],
-                    'ValeurFiltre' => $filtre['Valeurs'] ? implode(', ', $filtre['Valeurs']) : null
+                    'ValeurFiltre' => $valeurFiltre
                 ]);
             }
+            return $result;
 
-            $conn->commit();
-            return ['error' => 0, 'message' => 'Nouvelle vue créée avec succès.', 'data' => $result];
-        } catch (Exception $e) {
-            $conn->rollBack();
-            throw new \Exception('Erreur lors de la création de la nouvelle vue: ' . $e->getMessage());
-        }
+        });
+
+
     }
 
-    public function deleteVue(int $id, LoggerInterface $logger)
+    /**
+     * @throws Exception
+     */
+    public function deleteVue(int $id, LoggerInterface $logger): array
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningVueDelete @IdPlanningVue = :IdPlanningVue';
+        $params = [
+            'IdPlanningVue' => $id,
+        ];
+
+        $result = $conn->fetchAssociative($sql, $params);
+
+        if (!$result) throw new \RuntimeException("Erreur lors de la suppression de la vue (ID : $id). Aucune réponse de la procédure stockée.", 500);
+
+        $nbLignes = $result['LignesAffectees'];
+
+        if ($nbLignes === 0) {
+            $logger->warning("Aucune vue n'a été supprimée (ID introuvable : $id)");
+            return [];
+        } else {
+            $logger->info("$nbLignes vue(s) supprimée(s) avec succès.");
+
+            return ['message' => 'Vue supprimée avec succès.'];
+        }
+
+    }
+
+    /**
+     * @throws Exception
+     */
+    public function getAffichageMobile(int $idPersonnel, LoggerInterface $logger): array
     {
         $conn = $this->getEntityManager()->getConnection();
 
-        try {
-            $sql = 'EXEC ps_PlanningVueDelete @IdPlanningVue = :IdPlanningVue';
-            $params = [
-                'IdPlanningVue' => $id,
+        $sql = 'EXEC ps_PlanningAffichageMobileConfigSelect @IdPersonnel = :IdPersonnel';
+        $params = [
+            'IdPersonnel' => $idPersonnel
+        ];
+        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+        $logger->debug('Résultat de la requête pour l\'affichage mobile de l\'utilisateur ' . $idPersonnel . ': ' . json_encode($result));
+
+        $formattedData = [
+            'primaryFields' => [],
+            'secondaryFields' => []
+        ];
+
+        foreach ($result as $row) {
+            $zone = $row['ZoneAffichage'];
+            $ligne = $row['Ligne'];
+            $libelle = $row['Libelle'];
+
+            $champData = [
+                'code' => $row['CodeChamp'],
+                'estCaractereSpecial' => (bool)$row['EstCaractereSpecial'],
+                'libelle' => $libelle
             ];
 
-            $result = $conn->fetchAssociative($sql, $params);
-
-            if (!$result) return ['error' => 1, 'message' => 'Erreur lors de la suppression de la vue.'];
-
-            $nbLignes = $result['LignesAffectees'];
-
-            if ($nbLignes === 0) {
-                $logger->warning("Aucune vue n'a été supprimée (ID introuvable : $id)");
-                return ['error' => 1, 'message' => 'Erreur lors de la suppression de la vue.'];
-            } else {
-                $logger->info("$nbLignes vue(s) supprimée(s) avec succès.");
-
-                return ['error' => 0, 'message' => 'Vue supprimée avec succès.'];
+            if ($zone === 'primaire') {
+                $formattedData['primaryFields'][$ligne][] = $champData;
+            } elseif ($zone === 'secondaire') {
+                $formattedData['secondaryFields'][$ligne][] = $champData;
             }
-
-        }catch(Exception $e){
-            throw new \Exception('Erreur lors de la création de la nouvelle vue: ' . $e->getMessage());
         }
+
+        // Réindexation numérique propre des tableaux de lignes (ex: indices 0, 1, 2...)
+        $formattedData['primaryFields'] = array_values($formattedData['primaryFields']);
+        $formattedData['secondaryFields'] = array_values($formattedData['secondaryFields']);
+
+        return $formattedData;
     }
 
-    public function getUsers()
+
+    /**
+     * @throws Exception
+     */
+    public function getAffichageSettingsMobile(int $idPersonnel, LoggerInterface $logger): array
     {
         $conn = $this->getEntityManager()->getConnection();
 
-        try {
-            $sql = 'SELECT IdPersonnel AS Id, V.Nom
-                    FROM Session
-                    INNER JOIN v_Personnel V ON V.Id = Session.IdPersonnel
-                    WHERE IdPersonnel > 0;';
-            $result = $conn->executeQuery($sql)->fetchAllAssociative();
+        $sql = 'EXEC ps_PlanningAffichageMobileConfigSelect @IdPersonnel = :IdPersonnel';
+        $params = ['IdPersonnel' => $idPersonnel];
+        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
 
-            return $result;
-        } catch (Exception $e) {
-            throw new \Exception('Erreur lors de la récupération des utilisateurs: ' . $e->getMessage());
+
+        $primaryConfigRaw = [];
+        $secondaryConfigRaw = [];
+
+        foreach ($result as $row) {
+            $fieldValue = $row['CodeChamp'];
+
+            // 2. Répartition dans les zones de configuration si le champ y est affecté
+            if ($row['ZoneAffichage'] === 'primaire') {
+                $primaryConfigRaw[] = [
+                    'CodeChamp' => $fieldValue,
+                    'Ligne' => (int)$row['Ligne'],
+                    'Position' => (int)$row['Position']
+                ];
+            } elseif ($row['ZoneAffichage'] === 'secondaire') {
+                $secondaryConfigRaw[] = [
+                    'CodeChamp' => $fieldValue,
+                    'Ligne' => (int)$row['Ligne'],
+                    'Position' => (int)$row['Position']
+                ];
+            }
         }
+
+        $sql = 'SELECT
+                    IdPlanningAffichageMobileChamps AS Id,
+                    LibellePlanningAffichageMobileChamps AS Libelle,
+                    CodePlanningAffichageMobileChamps AS Code,
+                    EstCaractereSpecial AS CaractereSpecial
+                FROM PlanningAffichageMobileChamps
+                WHERE ActifPlanningAffichageMobileChamps = 1
+                ORDER BY Libelle
+       ';
+
+        $availableFields = array_map(function($field) {
+            $field['CaractereSpecial'] = (bool) $field['CaractereSpecial'];
+            return $field;
+        }, $conn->executeQuery($sql)->fetchAllAssociative());
+
+
+
+
+        // 4. Assemblage final au format JSON attendu par le front-end
+        $formattedOutput = [
+            'fields' => $availableFields,
+            'config' => [
+                'primaryFields' => $primaryConfigRaw,
+                'secondaryFields' => $secondaryConfigRaw
+            ]
+        ];
+
+        return $formattedOutput;
+
+    }
+
+
+    /**
+     * @throws Exception
+     */
+    public function getAffichageSettingsMobileSave(int $idPersonnel, string $jsonPayload, LoggerInterface $logger): int
+    {
+        $logger->info('Début de la sauvegarde de la configuration mobile', [
+            'idPersonnel' => $idPersonnel
+        ]);
+
+        $conn = $this->getEntityManager()->getConnection();
+
+        $sql = 'EXEC ps_PlanningAffichageMobileConfigUpdateInsert @IdPersonnel = :IdPersonnel, @JsonPayload = :JsonPayload';
+        $params = [
+            'IdPersonnel' => $idPersonnel,
+            'JsonPayload' => $jsonPayload
+        ];
+
+        $conn->executeStatement($sql, $params);
+
+        $logger->info('Sauvegarde de la configuration mobile réussie', [
+            'idPersonnel' => $idPersonnel
+        ]);
+
+        return 0;
+    }
+
+    public function getLastPosition(int $idPlaninng, int $idPersonnel): array
+    {
+        $conn = $this->getEntityManager()->getConnection();
+
+        $sql = 'EXEC ps_PlanningDernierePositionSelect @IdPersonnel = :IdPersonnel, @IdPlanning = :IdPlanning';
+        $params = [
+            'IdPersonnel' => $idPersonnel,
+            'IdPlanning' => $idPlaninng
+        ];
+        $result = $conn->executeQuery($sql, $params)->fetchAssociative();
+
+        return $result;
+    }
+
+    public function setPosition(int $idPlaninng, int $idPersonnel, int $date, LoggerInterface $logger): int
+    {
+        $logger->info('Début de la sauvegarde de la position mobile', [
+            'idPersonnel' => $idPersonnel
+        ]);
+
+        $timezone = new \DateTimeZone('Europe/Paris');
+
+        $date = new \DateTime()->setTimestamp((int)($date / 1000))->setTimezone($timezone);
+
+        $conn = $this->getEntityManager()->getConnection();
+
+        $sql = 'EXEC ps_PlanningDernierePositionUpdate @IdPersonnel = :IdPersonnel, @IdPlanning = :IdPlanning, @Date = :Date';
+        $params = [
+            'IdPersonnel' => $idPersonnel,
+            'IdPlanning' => $idPlaninng,
+            'Date' => $date
+        ];
+
+        $conn->executeStatement($sql, $params);
+
+        $logger->info('Sauvegarde de la position mobile réussie', [
+            'idPersonnel' => $idPersonnel
+        ]);
+
+        return 0;
+    }
+
+    public function getChantierLastVue(Session $user, float|int|string|null $idPlanning)
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $idPersonnel = $user->getIdpersonnel();
+
+        $sqlPref = 'EXEC ps_ParametreSelect @IdParametre = \'TableauChantier.DerniereVue\', @IdPersonnel = :IdPersonnel, @Mode = 2';
+        $prefResult = $conn->executeQuery($sqlPref, ['IdPersonnel' => $idPersonnel])->fetchAssociative();
+
+
+
+        // 2. Si une préférence est trouvée, on vérifie qu'elle existe toujours
+        if ($prefResult && isset($prefResult['ValeurParametre'])) {
+            $sqlCheck = 'SELECT IdPlanningChantierVue FROM PlanningChantierVue WHERE IdPlanningChantierVue = :idPlanningVue';
+            $existingVue = $conn->executeQuery($sqlCheck, ['idPlanningVue' => $prefResult['ValeurParametre']])->fetchAssociative();
+            // Si elle existe, on retourne directement le résultat
+            if ($existingVue) {
+                return $existingVue;
+            }
+        }
+
+        $sqlCheck = 'SELECT ValeurParametre AS idPlanningChantierVue FROM Parametre WHERE IdParametre = \'Planning.VueChantierGeneral\'';
+        $idVueDefault = $conn->executeQuery($sqlCheck)->fetchAssociative();
+
+        return $idVueDefault;
+
+    }
+
+    public function getChantierVue(Session $user, int $id, LoggerInterface $logger, $viewType)
+    {
+        $conn = $this->getEntityManager()->getConnection();
+
+        $sql = 'EXEC ps_PlanningChantierVueSelect @IdPersonnel = :IdPersonnel, @IdPlanningChantierVue = :IdPlanningChantierVue, @ClePage = :ViewType';
+        $params = [
+            'IdPlanningChantierVue' => $id,
+            'IdPersonnel' => $user->getIdpersonnel(),
+            'ViewType' => $viewType
+        ];
+
+        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+        if (!$result) {
+            throw new NotFoundHttpException('Aucune vue chantier trouvée pour cet ID: ' . $id);
+        }
+
+
+
+        $sql = '
+                SELECT S.Id, S.Nom
+                FROM PlanningChantierVueAttribution
+                LEFT JOIN v_Personnel S ON S.Id = PlanningChantierVueAttribution.IdSession
+                WHERE IdPlanningChantierVue =  :IdPlanningVue /*AND S.Actif = 1*/
+                    ';
+        $params = [
+            'IdPlanningVue' => $id,
+        ];
+        $utilisateursAutorises = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+        return ['planningChantierVue' => $this->structuredChantierVue($result), 'utilisateursAutorises' => $utilisateursAutorises];
+    }
+
+    public function createChantierVue(mixed $planningVue, mixed $utilisateursAutorises, string $idPlanning, int $getIdpersonnel, LoggerInterface $logger)
+    {
+        $conn =  $this->getEntityManager()->getConnection();
+
+        $logger->debug('Création de la vue chantier avec les données: ' . json_encode($planningVue) . ', filtres: ' . json_encode($planningVue['filtres']) . ', utilisateurs: ' . json_encode($utilisateursAutorises));
+
+            $sql = 'EXEC ps_PlanningChantierVueUpdateInsert
+            @IdPlanning = :IdPlanning,
+            @IdSession = :IdSession,
+            @LibellePlanningVue = :LibellePlanningVue,
+            @DescriptionPlanningVue = :DescriptionPlanningVue,
+            @FiltresJSON = :FiltresJSON,
+            @JsonUtilisateurs = :JsonUtilisateurs,
+            @IdPlanningImage = :IdPlanningImage,
+            @JsonColonnes = :JsonColonnes';
+
+        $jsonUsers = json_encode($utilisateursAutorises);
+        $jsonFiltres = json_encode($planningVue['filtres'] ?? []);
+        $jsonColonnes = json_encode($planningVue['ChantierColonnes'] ?? []);
+
+        $params = [
+            'IdPlanning' => $idPlanning,
+            'IdSession' => $getIdpersonnel,
+            'LibellePlanningVue' => $planningVue['LibellePlanningVue'],
+            'FiltresJSON' => $jsonFiltres,
+            'JsonUtilisateurs' => $jsonUsers,
+            'DescriptionPlanningVue' => $planningVue['DescriptionPlanningVue'] ?? '',
+            'IdPlanningImage' => $planningVue['IdPlanningImage'] ?? null,
+            'JsonColonnes' => $jsonColonnes
+        ];
+
+        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+        $logger->debug('Résultat de la création de la vue chantier: ' . json_encode($result));
+
+        if ($result === false) {
+            throw new \RuntimeException("La création de la vue chantier a échoué (aucun retour de la procédure).");
+        }
+
+        return $this->structuredChantierVue($result);
+    }
+
+    public function getChantierConfigUser(int $userId, float|bool|int|string|null $IdPlanning, LoggerInterface $logger): array
+    {
+
+        $conn = $this->getEntityManager()->getConnection();
+            $sql = 'EXEC ps_PlanningChantierVueSelect @IdPersonnel = :IdPersonnel';
+            $params = [
+                'IdPersonnel' => $userId,
+            ];
+
+            $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+            $vues = [];
+
+            foreach ($result as $row) {
+                $vueId = (int) $row['IdPlanningChantierVue'];
+
+                // Initialisation de la vue lors de la première rencontre de son ID
+                if (!isset($vues[$vueId])) {
+                    $vues[$vueId] = (object) [
+                        'id'         => $vueId,
+                        'libelle'    => $row['LibellePlanningVue'],
+                        'filtres'    => json_decode($row['FiltresJSON'] ?? '[]', true),
+                        'colonnes'   => [],
+                        'isLocked'   => (bool) $row['IsLocked'],
+                        'isPrivate'  => (bool) $row['IsPrivate']
+                    ];
+                }
+
+            // Ajout de la colonne si elle existe (LEFT JOIN peut renvoyer NULL)
+            if (!empty($row['PlanningVueColonneCodeColonne'])) {
+                $vues[$vueId]->colonnes[] = (object) [
+                    'code'  => $row['PlanningVueColonneCodeColonne'],
+                    'ordre' => (int) $row['Ordre']
+                ];
+            }
+        }
+
+        // Réindexation numérique simple (0, 1, 2...)
+        $listeDesVues = array_values($vues);
+
+        return [
+            'vues' => $listeDesVues,
+            'hasFiltres' => (bool) ($result[0]['HasFiltres'] ?? false),
+        ];
+    }
+
+    public function setChantierVue(int $idPlanningVue, mixed $planningVue, mixed $utilisateursAutorises, string $idPlanning, int $getIdpersonnel, LoggerInterface $logger)
+    {
+
+        $conn =  $this->getEntityManager()->getConnection();
+
+        $logger->debug('Mise à jour de la vue chantier avec les données: ' . json_encode($planningVue) . ', utilisateurs: ' . json_encode($utilisateursAutorises));
+
+        $sql = 'EXEC ps_PlanningChantierVueUpdateInsert
+            @IdPlanningVue = :IdPlanningChantierVue,
+            @IdPlanning = :IdPlanning,
+            @IdSession = :IdSession,
+            @LibellePlanningVue = :LibellePlanningVue,
+            @DescriptionPlanningVue = :DescriptionPlanningVue,
+            @FiltresJSON = :FiltresJSON,
+            @JsonUtilisateurs = :JsonUtilisateurs,
+            @IdPlanningImage = :IdPlanningImage,
+            @JsonColonnes = :JsonColonnes';
+
+        $jsonUsers = json_encode($utilisateursAutorises);
+        $jsonFiltres = json_encode($planningVue['filtres'] ?? []);
+        $jsonColonnes = json_encode($planningVue['ChantierColonnes'] ?? []);
+
+
+        $params = [
+            'IdPlanningChantierVue' => $idPlanningVue,
+            'IdPlanning' => $idPlanning,
+            'IdSession' => $getIdpersonnel,
+            'LibellePlanningVue' => $planningVue['LibellePlanningVue'],
+            'FiltresJSON' => $jsonFiltres,
+            'JsonUtilisateurs' => $jsonUsers,
+            'DescriptionPlanningVue' => $planningVue['DescriptionPlanningVue'] ?? '',
+            'IdPlanningImage' => $planningVue['IdPlanningImage'] ?? null,
+            'JsonColonnes' => $jsonColonnes
+        ];
+
+        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+        $logger->debug('Résultat de la mise à jour de la vue chantier: ' . json_encode($result));
+
+        if ($result === false) {
+            throw new \RuntimeException("La mise à jour de la vue chantier a échoué (aucun retour de la procédure).");
+        }
+
+
+        return $this->structuredChantierVue($result);
+
+    }
+
+    /**
+     * @param $result
+     * @return object
+     */
+    private function structuredChantierVue($result): array
+    {
+        $firstRow = $result[0];
+
+        $vueObjet = [
+            'id' => (int)$firstRow['IdPlanningChantierVue'],
+            'libelle' => $firstRow['LibellePlanningVue'],
+            'filtres' => json_decode($firstRow['FiltresJSON'], true),
+            'colonnes' => [],
+            'isLocked' => (bool)$firstRow['IsLocked']
+        ];
+
+        // 3. Agrégation des colonnes
+        foreach ($result as $row) {
+            if (!empty($row['PlanningVueColonneCodeColonne'])) {
+                $vueObjet['colonnes'][] = [
+                    'code' => $row['PlanningVueColonneCodeColonne'],
+                    'ordre' => (int)$row['Ordre']
+                ];
+
+            }
+        }
+
+        return $vueObjet;
+    }
+
+    public function setLastChantierVue(Session $user, float|int|string $idVue)
+    {
+        $sql = 'EXEC ps_ParametreSessionInsertUpdate @IdParametre = \'TableauChantier.DerniereVue\', @IdPersonnel = :IdPersonnel, @ValeurParametreSession = :ValeurParametreSession';
+        $conn = $this->getEntityManager()->getConnection();
+
+        $conn->executeQuery($sql, [
+            'IdPersonnel' => $user->getIdpersonnel(),
+            'ValeurParametreSession' => $idVue,
+        ]);
+    }
+
+    public function deleteChantierVue(int $id, LoggerInterface $logger)
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningChantierVueDelete @IdPlanningChantierVue = :IdPlanningChantierVue';
+        $params = [
+            'IdPlanningChantierVue' => $id,
+        ];
+
+        $result = $conn->fetchAssociative($sql, $params);
+
+        if (!$result) throw new \RuntimeException("Erreur lors de la suppression de la vue chantier (ID : $id). Aucune réponse de la procédure stockée.", 500);
+
+        $nbLignes = $result['LignesAffectees'];
+
+        if ($nbLignes === 0) {
+            $logger->warning("Aucune vue chantier n'a été supprimée (ID introuvable : $id)");
+            return [];
+        } else {
+            $logger->info("$nbLignes vue(s) chantier supprimée(s) avec succès.");
+
+            return ['message' => 'Vue chantier supprimée avec succès.'];
+        }
+    }
+
+    public function getAvailableColumns(mixed $viewType, LoggerInterface $logger)
+    {
+        $conn = $this->getEntityManager()->getConnection();
+
+        $sql = 'EXEC ps_PlanningChantierVueColonneSelect @ClePage = :ViewType';
+        $params = [
+            'ViewType' => $viewType,
+        ];
+
+        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+        if (!$result) {
+            throw new NotFoundHttpException('Aucune colonne disponible pour le type de vue: ' . $viewType);
+        }
+
+        return $result;
+    }
+
+    public function getAvailableYears()
+    {
+        $conn = $this->getEntityManager()->getConnection();
+
+        $sql = 'SELECT DISTINCT(YEAR(DatePlanningJourNontravaille)) AS Annee FROM PlanningJourNontravaille ORDER BY Annee DESC';
+        $result = $conn->executeQuery($sql)->fetchAllAssociative();
+
+        if (!$result) {
+            throw new NotFoundHttpException('Aucune année disponible pour les événements.');
+        }
+
+        $anneesDisponibles = [];
+        foreach ($result as $row) {
+            $anneesDisponibles[] = (int)$row['Annee'];
+        }
+
+        return $anneesDisponibles;
+    }
+
+    public function setDate(int $id, array $data, int $idPlanning, LoggerInterface $logger)
+    {
+        $conn = $this->getEntityManager()->getConnection();
+
+        $sql = 'EXEC ps_PlanningJourNontravailleUpdateInsert @IdPlanning = :IdPlanning, @IdPlanningJourNontravaille = :IdPlanningJourNontravaille, @DatePlanningJourNontravaille = :DatePlanningJourNontravaille, @TypeJourCode = :TypePlanningJourNontravaille';
+        $params = [
+            'IdPlanning' => $idPlanning,
+            'IdPlanningJourNontravaille' => $id,
+            'DatePlanningJourNontravaille' => $data['nonWorkingDate'],
+            'TypePlanningJourNontravaille' => $data['typeJourCode'],
+        ];
+
+        $result = $conn->executeQuery($sql, $params)->fetchAssociative();
+
+        return $result;
+    }
+
+    public function getSettingsDefault()
+    {
+        $conn = $this->getEntityManager()->getConnection();
+
+        $sql = '
+                SELECT IdParametre,ValeurParametre
+                FROM Parametre
+                WHERE IdParametre = \'Planning.CouleurBordureParDefaut\'
+                    OR IdParametre = \'Planning.CouleurFondParDefaut\'
+                    OR IdParametre = \'Planning.CouleurTexteParDefaut\'
+                    OR IdParametre = \'Planning.ImageParDefaut\'
+                ORDER BY IdParametre';
+        $result = $conn->executeQuery($sql)->fetchAllAssociative();
+
+        $structuredResult = [];
+        foreach ($result as $row) {
+            $row['IdParametre'] = str_replace('Planning.', '', $row['IdParametre']);
+            if ($row['IdParametre'] === 'ImageParDefaut' && $row['ValeurParametre'] !== null) {
+                $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+                $baseImageUrl = str_replace('999999', '', $baseImageUrl);
+
+                $structuredResult[$row['IdParametre']] = [
+                    'image' => $baseImageUrl . $row['ValeurParametre'],
+                    'id' => $row['ValeurParametre']
+                ];
+            }else{
+                $structuredResult[$row['IdParametre']] = $row['ValeurParametre'] ?? '';
+            }
+        }
+
+        return $structuredResult;
+
+    }
+
+    public function setDisplaySettings(array $data, LoggerInterface $logger)
+    {
+        $conn = $this->getEntityManager()->getConnection();
+
+        $conn->transactional(function ($conn) use ($data, $logger) {
+
+            foreach ($data as $key => $value) {
+                $paramKey = 'Planning.' . $key;
+                $sql = '
+                    UPDATE Parametre
+                    SET ValeurParametre = :ValeurParametre
+                    WHERE IdParametre = :IdParametre';
+                $params = [
+                    'IdParametre' => $paramKey,
+                    'ValeurParametre' => $value,
+                ];
+                $conn->executeQuery($sql, $params);
+                $logger->info("Mise à jour du paramètre '$paramKey' avec la valeur '$value'.");
+            }
+
+        });
+        return ['message' => 'Paramètres de configuration mis à jour avec succès.'];
     }
 }

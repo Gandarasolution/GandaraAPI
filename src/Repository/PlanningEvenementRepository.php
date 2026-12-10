@@ -7,8 +7,10 @@ use App\Entity\Session;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\Exception;
 use Doctrine\Persistence\ManagerRegistry;
+use Monolog\Logger;
 use Psr\Log\LoggerInterface;
 use Symfony\Bundle\SecurityBundle\Security;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
@@ -19,7 +21,13 @@ use Symfony\Contracts\Cache\CacheInterface;
  */
 class PlanningEvenementRepository extends ServiceEntityRepository
 {
-    public function __construct(ManagerRegistry $registry, private CacheInterface $cache, private Security $security, private UrlGeneratorInterface $router)
+    public function __construct(
+        ManagerRegistry $registry,
+        private CacheInterface $cache,
+        private Security $security,
+        private UrlGeneratorInterface $router,
+        private readonly LoggerInterface $logger
+    )
     {
         parent::__construct($registry, Planningevenement::class);
     }
@@ -35,7 +43,9 @@ class PlanningEvenementRepository extends ServiceEntityRepository
         $ressources = [];
 
         $currentUser = $this->security->getUser();
-        $currentUserId = $currentUser ? $currentUser->getUserIdentifier() : null;
+        $currentUserId = (int)$currentUser?->getUserIdentifier();
+
+        $this->logger->debug('Current user ID: ' . $currentUserId);
 
         $cacheKeys = [];
         foreach ($data as $row) {
@@ -51,6 +61,11 @@ class PlanningEvenementRepository extends ServiceEntityRepository
             }
         }
 
+        $this->logger->debug('Locks retrieved from cache: ' . json_encode($locks));
+
+        $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        $baseImageUrl = str_replace('999999', '', $baseImageUrl);
+
         foreach($data as $row){
             $idRdv = (int)$row['IdPlanningEvenement'];
             $isLocked = false;
@@ -60,9 +75,241 @@ class PlanningEvenementRepository extends ServiceEntityRepository
                 $isLocked = true;
             }
 
+            $idRdv = (int)$row['IdPlanningEvenement'];
+            $idRessource = (int)$row['IdPlanningRessource'];
+            $typeEvenement = $row['Type'] ?? 'Inconnu';
+
             $appointments[]= [
                 'IdPlanningEvenement' => $idRdv,
                 'isLocked' => $isLocked,
+                'isReadOnly' => (bool)$row['isReadOnly'],
+                'Type' => $typeEvenement,
+                'DebutPlanningEvenement' => (int)$row['DebutPlanningEvenement'],
+                'FinPlanningEvenement' => (int)$row['FinPlanningEvenement'],
+                'AnnotationPlanningEvenement' => $row['AnnotationPlanningEvenement'],
+                'Etiquette' => [
+                    'IdPlanningEtiquette' => $row['IdPlanningEtiquette'] ?? null,
+                    'LibelleLongPlanningEtiquette' => $row['LibelleLongPlanningEtiquette'] ?? null,
+                    'LibelleCourtPlanningEtiquette' => $row['LibelleCourtPlanningEtiquette'] ?? null
+                ],
+                'IdPlanningRessource' => $idRessource,
+                'IdEmploye' => (int)$row['IdEmployee'],
+                'PlanningEvenementPriorite' => (int)($row['PlanningEvenementPriorite'] ?? 0)
+            ];
+
+            $image = null;
+            if (!empty($row['IdPlanningImage'])) {
+                $image = [
+                    'image' => $baseImageUrl . $row['IdPlanningImage'],
+                    'id' => $row['IdPlanningImage']
+                ];
+            }
+
+            // Construction de la ressource (inclut la ressource virtuelle "0" pour les congés)
+            if (!isset($ressources[$idRessource])) {
+                $ressources[$idRessource] = [
+                    'IdPlanningRessource'             => $idRessource,
+                    'LibellePlanningRessource'        => $row['Libelle'] ?? 'Congés / Indisponibilité',
+                    'CodePlanningRessource'           => $row['Code'] ?? null,
+                    'ChargeAffaire'                   => $row['ChargeAffaire'] ?? null,
+                    'NumeroChargeAffaire'             => $row['NumeroChargeAffaire'] ?? null,
+                    'ChefChantier'                    => $row['ChefChantier'] ?? null,
+                    'NumeroChefChantier'              => $row['NumeroChefChantier'] ?? null,
+                    'Image'                           => $image,
+                    'CouleurBordurePlanningRessource' => $row['CouleurBordurePlanningRessource'] ?? '#dc3545',
+                    'CouleurFondPlanningRessource'    => $row['CouleurFondPlanningRessource'] ?? '#f8d7da',
+                    'CouleurTextePlanningRessource'   => $row['CouleurTextePlanningRessource'] ?? '#721c24',
+                    'Actif'                           => isset($row['Actif']) ? (int)$row['Actif'] === 1 : true,
+                    'Type'                            => $typeEvenement,
+                    'AdresseChantier'                 => $row['AdresseChantier'] ?? null,
+                    'Identifiant'                     => $row['Identifiant'] ?? null,
+                ];
+            }
+        }
+
+        return [
+            'appointments' => $appointments,
+
+            // array_values() enlève les clés (les IDs) du tableau associatif
+            // pour générer un vrai tableau JSON avec des crochets [ {..}, {..} ]
+            'ressources'   => array_values($ressources)
+        ];
+    }
+
+    /**
+     * @throws Exception
+     */
+    public function findEventsByDate(
+        \DateTimeInterface $dateStart,
+        \DateTimeInterface $dateEnd,
+        int $idUser,
+        int $idPlanning,
+        ?int $idPlanningVue,
+        int|array|null $idEmploye
+    ): array {
+
+        $startOfDay = (clone $dateStart)->setTime(0, 0, 0);
+        $endOfDay = (clone $dateEnd)->setTime(23, 59, 59);
+
+        if (is_array($idEmploye)) {
+            $idEmployeParam = !empty($idEmploye)
+                ? implode(',', $idEmploye)
+                : null;
+        }
+        elseif ($idEmploye !== null) {
+            $idEmployeParam = (string) $idEmploye;
+        }
+        else {
+            $idEmployeParam = null;
+        }
+
+        $conn = $this->getEntityManager()->getConnection();
+
+        $sql = '
+            EXEC ps_PlanningEvenementSelect
+                @StartDate = :StartDate,
+                @EndDate = :EndDate,
+                @IdPlanningVue = :IdPlanningVue,
+                @IdEmploye = :IdEmploye,
+
+                @IdUser = :IdUser
+        ';
+
+        $params = [
+            'StartDate' => $startOfDay->format('Y-m-d\TH:i:s'),
+            'EndDate' => $endOfDay->format('Y-m-d\TH:i:s'),
+            'IdPlanningVue' => $idPlanningVue,
+            'IdEmploye' => $idEmployeParam,
+            'IdUser' => $idUser
+        ];
+
+
+
+        $result = $conn
+            ->executeQuery($sql, $params)
+            ->fetchAllAssociative();
+
+
+        return $this->structuredData($result, $idPlanning);
+
+    }
+
+
+    /**
+     * @throws Exception
+     */
+    public function findEventById(int $id, LoggerInterface $logger, int $idPlanning, int $idPlanningVue): array
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningEvenementSelect @Id = :Id, @IdPlanningVue = :IdPlanningVue';
+        $params = [
+            'Id' => $id,
+            'IdPlanningVue' => $idPlanningVue
+        ];
+        $result = $conn->executeQuery($sql, $params)->fetchAssociative();
+
+        if (!$result) {
+            return [];
+        }
+
+        $logger->debug('Event found: ' . json_encode($result));
+
+        return $this->structuredData($result, $idPlanning);
+
+
+    }
+
+    /**
+     * @throws Exception
+     */
+    public function findEventsByEmployee(int $employeeId, int $idPlanning, int $idPlanningVue): array
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningEvenementSelect @IdEmploye = :IdEmployee, @IdPlanningVue = :IdPlanningVue';
+        $params = [
+            'IdEmployee' => $employeeId,
+            'IdPlanningVue' => $idPlanningVue
+        ];
+        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+        return $this->structuredData($result, $idPlanning);
+    }
+
+    /**
+     * @throws Exception
+     */
+    public function createEvent(array $data, LoggerInterface $logger, int $idPlanning, int $idUser): array
+    {
+        $timezone = new \DateTimeZone('Europe/Paris');
+
+        $debutObj = new \DateTime()->setTimestamp((int)($data['DebutPlanningEvenement'] / 1000))->setTimezone($timezone);
+        $finObj   = new \DateTime()->setTimestamp((int)($data['FinPlanningEvenement'] / 1000))->setTimezone($timezone);
+
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningEvenementInsert
+                @IdEmploye = :IdEmploye,
+                @DebutPlanningEvenement = :DebutPlanningEvenement,
+                @FinPlanningEvenement = :FinPlanningEvenement,
+                @AnnotationPlanningEvenement = :AnnotationPlanningEvenement,
+                @IdPlanningRessource = :IdPlanningRessource,
+                @IdPlanningEtiquette = :IdPlanningEtiquette,
+                @PlanningEvenementPriorite = :PlanningEvenementPriorite,
+                @IdUser = :IdUser
+        ';
+        $params = [
+            'IdEmploye' => $data['IdEmploye'],
+            'DebutPlanningEvenement' => $debutObj->format('Y-m-d\TH:i:s'),
+            'FinPlanningEvenement' => $finObj->format('Y-m-d\TH:i:s'),
+            'AnnotationPlanningEvenement' => $data['AnnotationPlanningEvenement'] ?? null,
+            'IdPlanningRessource' => $data['IdPlanningRessource'],
+            'IdPlanningEtiquette' => $data['IdPlanningEtiquette'] ?? null,
+            'PlanningEvenementPriorite' => $data['PlanningEvenementPriorite'] ?? null,
+            'IdUser' => $idUser
+        ];
+
+        $logger->debug('Executing SQL: ' . $sql . ' with params: ' . json_encode($params));
+        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+        if (!$result) {
+            throw new \Exception("Erreur : l'événement n'a pas pu être créé.");
+        }
+        return $this->structuredData($result, $idPlanning);
+    }
+
+    /**
+     * @throws Exception
+     */
+    public function updateEvent(int $id, array $data, int $idUser): array
+    {
+
+        $debutObj = new \DateTime()->setTimestamp((int)($data['DebutPlanningEvenement'] / 1000))->setTimezone(new \DateTimeZone('Europe/Paris'));
+        $finObj   = new \DateTime()->setTimestamp((int)($data['FinPlanningEvenement'] / 1000))->setTimezone(new \DateTimeZone('Europe/Paris'));
+
+
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningEvenementUpdate @IdEvenement = :IdEvenement, @IdEmploye = :IdEmploye, @DebutPlanningEvenement = :DebutPlanningEvenement, @FinPlanningEvenement = :FinPlanningEvenement, @AnnotationPlanningEvenement = :AnnotationPlanningEvenement, @IdPlanningRessource = :IdPlanningRessource, @IdPlanningEtiquette = :IdPlanningEtiquette, @Priorite = :Priorite, @IdUser = :IdUser';
+        $params = [
+            'IdEvenement' => $id,
+            'IdEmploye' => $data['IdEmploye'] ?? null,
+            'DebutPlanningEvenement' => $debutObj->format('Y-m-d\TH:i:s'),
+            'FinPlanningEvenement' => $finObj->format('Y-m-d\TH:i:s'),
+            'AnnotationPlanningEvenement' => $data['AnnotationPlanningEvenement'] ?? null,
+            'IdPlanningRessource' => $data['IdPlanningRessource'] ?? ($data['Ressource']['IdPlanningRessource'] ?? null) ?? null,
+            'IdPlanningEtiquette' => $data['IdPlanningEtiquette'] ?? null,
+            'Priorite' => $data['PlanningEvenementPriorite'],
+            'IdUser' => $idUser
+        ];
+        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+
+        if (empty($result)) {
+            throw new \RuntimeException("La procédure stockée n'a retourné aucun résultat pour l'événement $id.");
+        }
+
+        $structuredData = [];
+        foreach ($result as $row) {
+            $structuredData[] = [
+                'IdPlanningEvenement' => (int)$row['IdPlanningEvenement'],
                 'DebutPlanningEvenement' => (int)$row['DebutPlanningEvenement'],
                 'FinPlanningEvenement' => (int)$row['FinPlanningEvenement'],
                 'AnnotationPlanningEvenement' => $row['AnnotationPlanningEvenement'],
@@ -75,317 +322,169 @@ class PlanningEvenementRepository extends ServiceEntityRepository
                 'IdEmploye' => (int)$row['IdEmployee'],
                 'PlanningEvenementPriorite' => (int)$row['PlanningEvenementPriorite']
             ];
+        }
 
-            $idRessource = (int)$row['IdPlanningRessource'];
 
-            $image = null;
-            if (!empty($row['IdPlanningImage'])) {
-                $image = ['image' => $this->router->generate('api_serve_image_file', [
-                    'id' => $row['IdPlanningImage']
-                ], UrlGeneratorInterface::ABSOLUTE_URL), 'id' => $row['IdPlanningImage']];
-            }
+        return ['LignesModifiees' => $result[0]['LignesModifiees'], 'data' => $structuredData];
+    }
 
-            if (!isset($ressources[$idRessource])) {
-                $ressources[$idRessource] = [
-                    'IdPlanningRessource'             => $idRessource,
-                    'LibellePlanningRessource'        => $row['Libelle'],
-                    'CodePlanningRessource'           => $row['Code'],
-                    'ChargeAffaire'                   => $row['ChargeAffaire'],
-                    'Image'                           => $image,
-                    'CouleurBordurePlanningRessource' => $row['CouleurBordurePlanningRessource'],
-                    'CouleurFondPlanningRessource'    => $row['CouleurFondPlanningRessource'],
-                    'CouleurTextePlanningRessource'   => $row['CouleurTextePlanningRessource'],
-                    'Actif'                           => (int)$row['Actif'] === 1,
-                    'Type'                            => $row['Type'],
-                ];
-            }
+    /**
+     * @throws Exception
+     */
+    public function deleteEvent(int $id, int $idUser) : bool
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningEvenementDelete @IdEvenement = :IdEvenement, @IdUser = :IdUser';
+        $params = [
+            'IdEvenement' => $id,
+            'IdUser' => $idUser
+        ];
+        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+        if ($result[0]['LignesSupprimees'] === 0) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * @throws Exception
+     */
+    public function divideEvent(int $id, array $data, LoggerInterface $logger, int $idUser): array
+    {
+        $timezone = new \DateTimeZone('Europe/Paris');
+
+        $debutObj = new \DateTime()->setTimestamp((int)($data['DateCoupure'] / 1000))->setTimezone($timezone);
+
+        $logger->debug('Dividing event with ID: ' . $id . ' at date: ' . $debutObj->format('Y-m-d\TH:i:s'));
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningEvenementDivide @IdEvenement = :IdEvenement, @DateCoupure = :DateCoupure, @IdUser = :IdUser';
+        $params = [
+            'IdEvenement' => $id,
+            'DateCoupure' => $debutObj->format('Y-m-d\TH:i:s'),
+            'IdUser' => $idUser
+        ];
+        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+        if (empty($result)) {
+            throw new \RuntimeException("La procédure stockée n'a retourné aucun résultat pour l'événement $id lors de la division.");
         }
 
         $structuredData = [
-            'appointments' => $appointments,
-
-            // array_values() enlève les clés (les IDs) du tableau associatif
-            // pour générer un vrai tableau JSON avec des crochets [ {..}, {..} ]
-            'ressources'   => array_values($ressources)
+            'IdPlanningEvenement' => (int)$result[0]['IdPlanningEvenement'],
+            'DebutPlanningEvenement' => (int)$result[0]['DebutPlanningEvenement'],
+            'FinPlanningEvenement' => (int)$result[0]['FinPlanningEvenement'],
+            'AnnotationPlanningEvenement' => $result[0]['AnnotationPlanningEvenement'],
+            'Etiquette' => [
+                'IdPlanningEtiquette' => $result[0]['IdPlanningEtiquette'] ?? null,
+                'LibelleLongPlanningEtiquette' => $result[0]['LibelleLongPlanningEtiquette'],
+                'LibelleCourtPlanningEtiquette' => $result[0]['LibelleCourtPlanningEtiquette']
+            ],
+            'IdPlanningRessource' => (int)$result[0]['IdPlanningRessource'],
+            'IdEmploye' => (int)$result[0]['IdEmployee'],
+            'PlanningEvenementPriorite' => (int)$result[0]['PlanningEvenementPriorite']
         ];
 
         return $structuredData;
     }
 
     /**
-     * @return PlanningEvenement[] Returns an array of PlanningEvenement objects
+     * @throws Exception
+     * @throws \Throwable
      */
-    public function findEventsByDate(\DateTimeInterface $dateStart, \DateTimeInterface $dateEnd, int $idPlanning, int $idPlanningVue): array
+    public function repeatEvent(array $data, int $idPlanning, int $idUser): array
     {
+        $conn = $this->getEntityManager()->getConnection();
+
+        $idEmploye = $data['IdEmploye'];
+        $idRessource = $data['IdPlanningRessource'];
+        $annotation = $data['AnnotationPlanningEvenement'] ?? null;
+
+        return $conn->transactional(function ($conn) use ($idPlanning, $data, $idEmploye, $idRessource, $annotation, $idUser) {
+            $results = [];
+
+            $timezone = new \DateTimeZone('Europe/Paris');
 
 
-        try {
-            $startOfDay = (clone $dateStart)->setTime(0, 0, 0);
-            $endOfDay = (clone $dateEnd)->setTime(23, 59, 59);
+            foreach ($data['Date'] as $periode) {
 
-            $conn = $this->getEntityManager()->getConnection();
-            $sql = 'EXEC ps_PlanningEvenementSelect @StartDate = :StartDate, @EndDate = :EndDate, @IdPlanningVue = :IdPlanningVue';
-            $params = [
-                'StartDate' => $startOfDay->format('Y-m-d\TH:i:s'),
-                'EndDate'   => $endOfDay->format('Y-m-d\TH:i:s'),
-                'IdPlanningVue' => $idPlanningVue
-            ];
-
-             $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+                $debut = new \DateTime()->setTimestamp((int)($periode['DebutPlanningEvenement'] / 1000))->setTimezone($timezone)->format('Y-m-d\TH:i:s');
+                $fin = new \DateTime()->setTimestamp((int)($periode['FinPlanningEvenement'] / 1000))->setTimezone($timezone)->format('Y-m-d\TH:i:s');
 
 
-            return $this->structuredData($result, $idPlanning);
-
-        } catch (Exception $e) {
-            throw new \Exception('Erreur lors de l\'exécution de la procédure stockée: ' . $e->getMessage());
-        }
-    }
-
-    public function findEventById(int $id, LoggerInterface $logger, int $idPlanning, int $idPlanningVue): array
-    {
-        try {
-            $conn = $this->getEntityManager()->getConnection();
-            $sql = 'EXEC ps_PlanningEvenementSelect @Id = :Id, @IdPlanningVue = :IdPlanningVue';
-            $params = [
-                'Id' => $id,
-                'IdPlanningVue' => $idPlanningVue
-            ];
-            $result = $conn->executeQuery($sql, $params)->fetchAssociative();
-
-            if (!$result) {
-                return [];
-            }
-
-            $logger->debug('Event found: ' . json_encode($result));
-
-            return $this->structuredData($result, $idPlanning);
-        }catch (Exception $e) {
-            throw new \Exception('Erreur lors de l\'exécution de la procédure stockée: ' . $e->getMessage());
-        }
-
-    }
-
-    public function findEventsByEmployee(int $employeeId, string $type, int $idPlanning, int $idPlanningVue): array
-    {
-        try {
-            $conn = $this->getEntityManager()->getConnection();
-            $sql = 'EXEC ps_PlanningEvenementSelect @IdEmploye = :IdEmployee, @IdPlanningVue = :IdPlanningVue';
-            $params = [
-                'IdEmployee' => $employeeId,
-                'IdPlanningVue' => $idPlanningVue
-            ];
-            $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
-
-            return $this->structuredData($result, $idPlanning);
-
-        } catch (Exception $e) {
-            throw new \Exception('Erreur lors de l\'exécution de la procédure stockée: ' . $e->getMessage());
-        }
-    }
-
-    public function createEvent(array $data, LoggerInterface $logger, int $idPlanning): array
-    {
-        try {
-            $debutObj = new \DateTime()->setTimestamp((int)($data['DebutPlanningEvenement'] / 1000));
-            $finObj   = new \DateTime()->setTimestamp((int)($data['FinPlanningEvenement'] / 1000));
-
-            $conn = $this->getEntityManager()->getConnection();
-            $sql = 'EXEC ps_PlanningEvenementInsert
-                    @IdEmploye = :IdEmploye,
+                $sql = 'EXEC ps_PlanningEvenementInsert
+                    @IdEmploye = :IdEmployee,
                     @DebutPlanningEvenement = :DebutPlanningEvenement,
                     @FinPlanningEvenement = :FinPlanningEvenement,
                     @AnnotationPlanningEvenement = :AnnotationPlanningEvenement,
                     @IdPlanningRessource = :IdPlanningRessource,
-                    @IdPlanningEtiquette = :IdPlanningEtiquette,
-                    @PlanningEvenementPriorite = :PlanningEvenementPriorite
-            ';
-            $params = [
-                'IdEmploye' => $data['IdEmploye'],
-                'DebutPlanningEvenement' => $debutObj->format('Y-m-d\TH:i:s'),
-                'FinPlanningEvenement' => $finObj->format('Y-m-d\TH:i:s'),
-                'AnnotationPlanningEvenement' => $data['AnnotationPlanningEvenement'] ?? null,
-                'IdPlanningRessource' => $data['IdPlanningRessource'],
-                'IdPlanningEtiquette' => $data['IdPlanningEtiquette'] ?? null,
-                'PlanningEvenementPriorite' => $data['PlanningEvenementPriorite'] ?? null,
-            ];
-
-            $logger->debug('Executing SQL: ' . $sql . ' with params: ' . json_encode($params));
-            $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
-
-            if (!$result) {
-                throw new \Exception("Erreur : l'événement n'a pas pu être créé.");
-            }
-            return $this->structuredData($result, $idPlanning);
-        } catch (Exception $e) {
-            throw new \Exception('Erreur lors de l\'exécution de la procédure stockée: ' . $e->getMessage());
-        }
-    }
-
-    public function updateEvent(int $id, array $data)
-    {
-        try{
-
-            $debutObj = new \DateTime()->setTimestamp((int)($data['DebutPlanningEvenement'] / 1000));
-            $finObj   = new \DateTime()->setTimestamp((int)($data['FinPlanningEvenement'] / 1000));
-
-
-            $conn = $this->getEntityManager()->getConnection();
-            $sql = 'EXEC ps_PlanningEvenementUpdate @IdEvenement = :IdEvenement, @IdEmploye = :IdEmploye, @DebutPlanningEvenement = :DebutPlanningEvenement, @FinPlanningEvenement = :FinPlanningEvenement, @AnnotationPlanningEvenement = :AnnotationPlanningEvenement, @IdPlanningRessource = :IdPlanningRessource, @IdPlanningEtiquette = :IdPlanningEtiquette, @Priorite = :Priorite';
-            $params = [
-                'IdEvenement' => $id,
-                'IdEmploye' => $data['IdEmploye'] ?? null,
-                'DebutPlanningEvenement' => $debutObj->format('Y-m-d\TH:i:s'),
-                'FinPlanningEvenement' => $finObj->format('Y-m-d\TH:i:s'),
-                'AnnotationPlanningEvenement' => $data['AnnotationPlanningEvenement'] ?? null,
-                'IdPlanningRessource' => $data['IdPlanningRessource'] ?? ($data['Ressource']['IdPlanningRessource'] ?? null) ?? null,
-                'IdPlanningEtiquette' => $data['IdPlanningEtiquette'] ?? null,
-                'Priorite' => $data['PlanningEvenementPriorite']
-            ];
-            $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
-
-            $structuredData = [
-                'IdPlanningEvenement' => (int)$result[0]['IdPlanningEvenement'],
-                'DebutPlanningEvenement' => (int)$result[0]['DebutPlanningEvenement'],
-                'FinPlanningEvenement' => (int)$result[0]['FinPlanningEvenement'],
-                'AnnotationPlanningEvenement' => $result[0]['AnnotationPlanningEvenement'],
-                'Etiquette' => [
-                    'IdPlanningEtiquette' => $result[0]['IdPlanningEtiquette'] ?? null,
-                    'LibelleLongPlanningEtiquette' => $result[0]['LibelleLongPlanningEtiquette'],
-                    'LibelleCourtPlanningEtiquette' => $result[0]['LibelleCourtPlanningEtiquette']
-                ],
-                'IdPlanningRessource' => (int)$result[0]['IdPlanningRessource'],
-                'IdEmploye' => (int)$result[0]['IdEmployee'],
-                'PlanningEvenementPriorite' => (int)$result[0]['PlanningEvenementPriorite']
-            ];
-
-
-
-
-
-            return ['LignesModifiees' => $result[0]['LignesModifiees'], 'data' => $structuredData];
-
-        }catch (Exception $e) {
-            throw new \Exception('Erreur lors de l\'exécution de la procédure stockée: ' . $e->getMessage());
-        }
-    }
-
-    public function deleteEvent(int $id)
-    {
-        try {
-            $conn = $this->getEntityManager()->getConnection();
-            $sql = 'EXEC ps_PlanningEvenementDelete @IdEvenement = :IdEvenement';
-            $params = [
-                'IdEvenement' => $id,
-            ];
-            $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
-
-            return $result[0]['LignesSupprimees'];
-        } catch (Exception $e) {
-            throw new \Exception('Erreur lors de l\'exécution de la procédure stockée: ' . $e->getMessage());
-        }
-    }
-
-    public function divideEvent(int $id, array $data, LoggerInterface $logger): array
-    {
-        try {
-            $debutObj = new \DateTime()->setTimestamp((int)($data['DateCoupure'] / 1000));
-
-            $logger->debug('Dividing event with ID: ' . $id . ' at date: ' . $debutObj->format('Y-m-d\TH:i:s'));
-            $conn = $this->getEntityManager()->getConnection();
-            $sql = 'EXEC ps_PlanningEvenementDivide @IdEvenement = :IdEvenement, @DateCoupure = :DateCoupure';
-            $params = [
-                'IdEvenement' => $id,
-                'DateCoupure' => $debutObj->format('Y-m-d\TH:i:s'),
-            ];
-            $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
-
-            $structuredData = [
-                'IdPlanningEvenement' => (int)$result[0]['IdPlanningEvenement'],
-                'DebutPlanningEvenement' => (int)$result[0]['DebutPlanningEvenement'],
-                'FinPlanningEvenement' => (int)$result[0]['FinPlanningEvenement'],
-                'AnnotationPlanningEvenement' => $result[0]['AnnotationPlanningEvenement'],
-                'Etiquette' => [
-                    'IdPlanningEtiquette' => $result[0]['IdPlanningEtiquette'] ?? null,
-                    'LibelleLongPlanningEtiquette' => $result[0]['LibelleLongPlanningEtiquette'],
-                    'LibelleCourtPlanningEtiquette' => $result[0]['LibelleCourtPlanningEtiquette']
-                ],
-                'IdPlanningRessource' => (int)$result[0]['IdPlanningRessource'],
-                'IdEmploye' => (int)$result[0]['IdEmployee'],
-                'PlanningEvenementPriorite' => (int)$result[0]['PlanningEvenementPriorite']
-            ];
-
-            return $structuredData;
-        } catch (Exception $e) {
-            throw new \Exception('Erreur lors de l\'exécution de la procédure stockée: ' . $e->getMessage());
-        }
-    }
-
-    /**
-     * @throws Exception
-     */
-    public function repeatEvent(array $data, int $idPlanning): array
-    {
-        $conn = $this->getEntityManager()->getConnection();
-
-        try {
-            $createdIds = [];
-            $results = [];
-            $idEmploye = $data['IdEmploye'];
-            $idRessource = $data['IdPlanningRessource'];
-            $annotation = $data['AnnotationPlanningEvenement'] ?? null;
-
-            $conn->beginTransaction();
-            foreach ($data['Date'] as $periode) {
-
-                $debut = (new \DateTime())->setTimestamp((int)($periode['DebutPlanningEvenement'] / 1000))->format('Y-m-d\TH:i:s');
-                $fin = (new \DateTime())->setTimestamp((int)($periode['FinPlanningEvenement'] / 1000))->format('Y-m-d\TH:i:s');
-
-
-                $sql = 'EXEC ps_PlanningEvenementInsert @IdEmploye = :IdEmployee, @DebutPlanningEvenement = :DebutPlanningEvenement, @FinPlanningEvenement = :FinPlanningEvenement, @AnnotationPlanningEvenement = :AnnotationPlanningEvenement, @IdPlanningRessource = :IdPlanningRessource';
+                    @IdUser = :IdUser,
+                    @MessageLog = :MessageLog'
+                ;
                 $params = [
                     'IdEmployee' => $idEmploye,
                     'DebutPlanningEvenement' => $debut,
                     'FinPlanningEvenement' => $fin,
                     'AnnotationPlanningEvenement' => $annotation,
-                    'IdPlanningRessource' => $idRessource
+                    'IdPlanningRessource' => $idRessource,
+                    'IdUser' => $idUser,
+                    'MessageLog' => 'Répétition d\'un événement'
                 ];
-                $result = $conn->executeQuery($sql, $params)->fetchAllAssociative()[0];
-                $id = $result['IdPlanningEvenement'];
-                $createdIds[] = $id;
-                $results[] = $result;
+                $dbResult = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+                if (empty($dbResult)) {
+                    throw new \RuntimeException("L'insertion de la répétition a échoué pour la période débutant le $debut (aucun résultat).");
+                }
+
+                $row = $dbResult[0];
+                $results[] = $row;
+
             }
-            $conn->commit();
-            return ['ids' => $createdIds, 'data' => $this->structuredData($results, $idPlanning)];
-        }catch (\Exception $e) {
-            $conn->rollBack();
-            throw new \Exception('Erreur lors de l\'exécution de la procédure stockée: ' . $e->getMessage());
-        }
+            return $this->structuredData($results, $idPlanning);
+        });
     }
 
-    public function deleteEvents(array $data)
+    /**
+     * @throws \Throwable
+     */
+    public function deleteEvents(array $ids, int $idUser): bool
     {
-        try {
-            $conn = $this->getEntityManager()->getConnection();
-            $conn->beginTransaction();
+        $conn = $this->getEntityManager()->getConnection();
 
-            foreach ($data['Ids'] as $id) {
-                $sql = 'EXEC ps_PlanningEvenementDelete @IdEvenement = :IdEvenement';
-                $params = [
-                    'IdEvenement' => $id,
-                ];
-                $conn->executeStatement($sql, $params);
+        return $conn->transactional(function ($conn) use ($ids, $idUser) {
+
+            foreach ($ids as $id) {
+                $sql = 'EXEC ps_PlanningEvenementDelete @IdEvenement = :IdEvenement, @IdUser = :IdUser';
+                $result = $conn->executeStatement($sql, ['IdEvenement' => $id, 'IdUser' => $idUser]);
+
+                // Si la suppression échoue, on LÈVE UNE EXCEPTION pour annuler toute la transaction
+                if ($result === 0) {
+                    throw new NotFoundHttpException("L'événement avec l'ID $id est introuvable.");
+                }
             }
+            return true;
+        });
+    }
 
-            $conn->commit();
-            return 1;
-        } catch (\Throwable $e) {
+    /**
+     * @throws \DateMalformedStringException
+     */
+    public function transferEvent(mixed $sourceEmployeeId, mixed $targetEmployeeId, mixed $startDate, mixed $endDate, LoggerInterface $logger, int $idUser)
+    {
 
-            if (isset($conn) && $conn->isTransactionActive()) {
-                $conn->rollBack();
-            }
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningEvenementTransfer @SourceEmployeeId = :SourceEmployeeId, @TargetEmployeeId = :TargetEmployeeId, @StartDate = :StartDate, @EndDate = :EndDate, @IdUser = :IdUser';
+        $params = [
+            'SourceEmployeeId' => $sourceEmployeeId,
+            'TargetEmployeeId' => $targetEmployeeId,
+            'StartDate' => new \DateTime($startDate)->format('Y-m-d\TH:i:s'),
+            'EndDate' => new \DateTime($endDate)->format('Y-m-d\TH:i:s'),
+            'IdUser' => $idUser
+        ];
 
-            // 5. On relance l'erreur pour que le contrôleur puisse renvoyer une erreur 500 au front
-            throw new \Exception('Erreur lors de la suppression en masse : ' . $e->getMessage(), 0, $e);
-        }
+
+        return $conn->executeQuery($sql, $params)->fetchAssociative();
+
     }
 }

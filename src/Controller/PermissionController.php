@@ -9,11 +9,12 @@ use App\Service\MercureNotificationService;
 use Doctrine\DBAL\Exception;
 use Psr\Log\LoggerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
-#[Route('/api/permissions')]
+#[Route('/demo/permissions')]
 #[OA\Tag(name: 'Permissions')]
 class PermissionController extends AbstractController
 {
@@ -25,27 +26,25 @@ class PermissionController extends AbstractController
     {
     }
 
-    #[Route('/', name: 'app_permissions', methods: ['GET'])]
+    /**
+     * @throws Exception
+     */
+    #[Route('', name: 'app_permissions', methods: ['GET'])]
     #[OA\Response(response: 200, description: 'Liste des permissions pour utilisateur')]
-    public function getPermissions(){
-        try {
-            $result = $this->securityRepository->getPermissions($this->logger);
+    public function getPermissions(): JsonResponse
+    {
+        $result = $this->securityRepository->getPermissions($this->logger);
 
-            return $this->json([
-                'error' => 0,
-                'data' => $result
-            ]);
-        }catch (\Exception $e) {
-            return $this->json([
-                'error' => 1,
-                'message' => $e->getMessage()
-            ], 500);
-        }
+        return $this->json(['data' => $result]);
     }
 
+    /**
+     * @throws \Throwable
+     */
     #[Route('/', name: 'app_permissions_set', methods: ['PUT'])]
     #[IsGranted('MANAGE_PERMISSIONS',  message: 'Vous n\'avez pas la permission de modifier les droits.')]
-    public function updatePermissions(Request $request) {
+    public function updatePermissions(Request $request): JsonResponse
+    {
         // On décode le JSON reçu depuis React
         $data = json_decode($request->getContent(), true);
 
@@ -53,34 +52,15 @@ class PermissionController extends AbstractController
         // 1. Vérification que la payload est valide
         if (!isset($data) || !is_array($data) || empty($data)) {
             return $this->json([
-                'error' => 1,
                 'message' => 'Aucune donnée de permission fournie.'
             ], 400);
         }
 
-        try {
-            // 2. Appel au Repository
-            $success = $this->securityRepository->bulkUpdatePermissions($data, $this->logger);
+        $this->securityRepository->bulkUpdatePermissions($data, $this->logger);
 
-            if ($success) {
-                return $this->json([
-                    'error' => 0,
-                    'message' => 'Permissions mises à jour avec succès.'
-                ]);
-            }
-
-            return $this->json([
-                'error' => 1,
-                'message' => 'Erreur lors de la sauvegarde en base de données.'
-            ], 500);
-
-        } catch (Exception $e) {
-            $this->logger->error('Exception critique dans updatePermissions : ' . $e->getMessage());
-            return $this->json([
-                'error' => 1,
-                'message' => 'Une erreur interne est survenue.'
-            ], 500);
-        }
+        return $this->json([
+            'message' => 'Permissions mises à jour avec succès.'
+        ]);
     }
 
 }

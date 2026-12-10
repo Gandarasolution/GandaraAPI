@@ -7,11 +7,12 @@ use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\Exception;
 use Doctrine\Persistence\ManagerRegistry;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 class EmployeeRepository extends ServiceEntityRepository
 {
 
-    public function __construct(ManagerRegistry $registry)
+    public function __construct(ManagerRegistry $registry, private UrlGeneratorInterface $router, private LoggerInterface $logger)
     {
         parent::__construct($registry, PlanningEvenement::class);
     }
@@ -20,99 +21,174 @@ class EmployeeRepository extends ServiceEntityRepository
     /**
      * @throws Exception
      */
-    public function getEmployeelist(?int $id = null, ?string $type = null)
+    public function getEmployeelist(int $idUser, ?int $idPlanningVue = null, ?int $id = null): array
     {
-        try {
-            $conn = $this->getEntityManager()->getConnection();
-            $sql = 'EXEC ps_PlanningEmployeeSelect @Id = :Id'; //, @Type = :Type
-            $params = [
-                'Id' => $id,
-                #'Type' => $type
+        $startTime = microtime(true);
+
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningEmployeeSelect @Id = ?, @IdUser = ?, @IdPlanningVue = ?';
+        $params = [
+            $id,
+            $idUser,
+            $idPlanningVue
+        ];
+
+        // 1. Mesure du temps d'exécution SQL
+        //$sqlStartTime = microtime(true);
+        $resultSet = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+        //$sqlDurationMs = round((microtime(true) - $sqlStartTime) * 1000, 2);
+
+        $structuredData = [];
+        $baseImageUrl = $this->router->generate('api_serve_image_file_user', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        $baseImageUrl = str_replace('999999', '', $baseImageUrl);
+
+        // 2. Mesure du temps de transformation / boucle
+        //$loopStartTime = microtime(true);
+        foreach ($resultSet as $row) {
+            $structuredData[] = [
+                'IdPersonnel' => $row['Id'],
+                'Nom' => $row['Nom'],
+                'Prenom' => $row['Prenom'],
+                'Actif' => (int)$row['Actif'] === 1,
+                'Type' => $row['Type'],
+                'PoleActivite' => $row['IdPoleActivite'],
+                'Equipe' => $row['IdEquipe'],
+                'Image' => $row['Trombinoscope'] === 1 ? $baseImageUrl . $row['Id'] : null,
             ];
-
-            $resultSet = $conn->executeQuery($sql, $params)->fetchAllAssociative();
-
-            $structuredData = [];
-
-            foreach ($resultSet as $row) {
-                $structuredData[] = [
-                    'IdPersonnel' => $row['Id'], // Adapte selon le nom de ton ID
-                    'Nom' => $row['Nom'],
-                    'Prenom' => $row['Prenom'],
-                    'Actif' => $row['Actif'] === 1,
-                    'Type' => $row['Type'],
-                    'PoleActivite' => $row['IdPoleActivite'],
-                    'Equipe' => $row['IdEquipe'],
-                ];
-            }
-            return $structuredData;
-        } catch (Exception $e) {
-            throw new \Exception('Erreur lors de l\'exécution de la procédure stockée: ' . $e->getMessage());
         }
+        //$loopDurationMs = round((microtime(true) - $loopStartTime) * 1000, 2);
+
+        //$totalDurationMs = round((microtime(true) - $startTime) * 1000, 2);
+
+        // 3. Écriture dans le log si le logger est disponible
+
+//        $this->logger->info('Performance getEmployeelist', [
+//            'row_count' => count($resultSet),
+//            'sql_duration_ms' => $sqlDurationMs,
+//            'loop_duration_ms' => $loopDurationMs,
+//            'total_duration_ms' => $totalDurationMs,
+//            'params' => $params,
+//        ]);
+
+
+        return $structuredData;
+
     }
 
-    public function getEmployeePagination(int $limit, int $pageNumber, string $query, string $codes, LoggerInterface $logger){
-        try {
-            $conn = $this->getEntityManager()->getConnection();
-            $sql = 'EXEC ps_PlanningEmployeeSelectSearch @Limit = :Limit, @PageNumber = :PageNumber, @Query= :Query, @Codes= :Codes';
-            $params = [
-                'Limit' => $limit,
-                'PageNumber' => $pageNumber,
-                'Query' => $query,
-                'Codes' => $codes
-            ];
-
-            $resultSet = $conn->executeQuery($sql, $params)->fetchAllAssociative();
-
-            $structuredData = [];
-
-            foreach ($resultSet as $row) {
-                $structuredData[] = [
-                    'IdPersonnel' => $row['Id'],
-                    'Code' => $row['Code'],
-                    'Nom' => $row['Nom'],
-                    'Prenom' => $row['Prenom'],
-                    'Email' => $row['Email'],
-                    'Actif' => $row['Actif'] === 1,
-                    'Type' => $row['Type'],
-                    'PoleActivite' => $row['IdPoleActivite'],
-                    'Equipe' => $row['IdEquipe'],
-                ];
-            }
-            $ligneTotal = $resultSet[0]['TotalLignes'] ?? 0;
-
-            $logger->debug("Données structurées après transformation", ['structuredData' => $structuredData, 'TotalLignes' => $ligneTotal]);
-            return
-            [
-                'data' => $structuredData,
-                'TotalLignes' => $ligneTotal
-            ];
-        } catch (Exception $e) {
-            throw new \Exception('Erreur lors de l\'exécution de la procédure stockée: ' . $e->getMessage());
-        }
-    }
-
-
-    public function setEquipeEmployee(int $id, Array $data, LoggerInterface $logger): int
+    /**
+     * @throws Exception
+     */
+    public function getEmployeePagination(int $limit, int $pageNumber, string $query, string $codes, LoggerInterface $logger): array
     {
-        try {
-            $conn = $this->getEntityManager()->getConnection();
-            $logger->debug("Appel de la procédure stockée ps_EmployeeUpdateEquipe avec les paramètres", ['Id' => $id, 'Type' => $data['Type'], 'IdEquipe' => $data['IdEquipe']]);
-            $sql = 'EXEC ps_EmployeeUpdateEquipe @Id = :Id, @Type = :Type, @IdEquipe = :IdEquipe';
-            $params = [
-                'Id' => $id,
-                'Type' => $data['Type'],
-                'IdEquipe' => $data['IdEquipe'],
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningEmployeeSearchSelect @Limit = :Limit, @PageNumber = :PageNumber, @Query= :Query, @Codes= :Codes';
+        $params = [
+            'Limit' => $limit,
+            'PageNumber' => $pageNumber,
+            'Query' => $query,
+            'Codes' => $codes
+        ];
+
+        $resultSet = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+        $structuredData = [];
+
+        $baseImageUrl = $this->router->generate('api_serve_image_file_user', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_URL);
+        $baseImageUrl = str_replace('999999', '', $baseImageUrl);
+
+        foreach ($resultSet as $row) {
+            $structuredData[] = [
+                'IdPersonnel' => $row['Id'],
+                'Code' => $row['Code'],
+                'Nom' => $row['Nom'],
+                'Prenom' => $row['Prenom'],
+                'Email' => $row['Email'],
+                'Actif' => $row['Actif'] === 1,
+                'Type' => $row['Type'],
+                'PoleActivite' => $row['IdPoleActivite'],
+                'Equipe' => $row['IdEquipe'],
+                'Image' => $row['Trombinoscope'] === 1 ? $baseImageUrl . $row['Id'] : null,
             ];
-
-            $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
-
-            return $result[0]['LignesModifiees'];
-
-        } catch (Exception $e) {
-            throw new \Exception('Erreur lors de l\'exécution de la procédure stockée: ' . $e->getMessage());
         }
+        $ligneTotal = !empty($resultSet) ? (int)$resultSet[0]['TotalLignes'] : 0;
+
+        $logger->debug("Données structurées après transformation", ['structuredData' => $structuredData, 'TotalLignes' => $ligneTotal]);
+        return
+        [
+            'data' => $structuredData,
+            'TotalLignes' => $ligneTotal
+        ];
+
     }
+
+
+    /**
+     * @throws Exception
+     */
+    public function setEquipeEmployee(int $id, Array $data, int $idUser, LoggerInterface $logger): int
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $logger->debug("Appel de la procédure stockée ps_EmployeeEquipeUpdate avec les paramètres", ['Id' => $id, 'Type' => $data['Type'], 'IdEquipe' => $data['IdEquipe'], 'IdUser' => $idUser]);
+        $sql = 'EXEC ps_EmployeeEquipeUpdate @Id = :Id, @Type = :Type, @IdEquipe = :IdEquipe, @IdUser = :IdUser';
+        $params = [
+            'Id' => $id,
+            'Type' => $data['Type'],
+            'IdEquipe' => $data['IdEquipe'],
+            'IdUser' => $idUser,
+        ];
+
+        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+        if (empty($result)) {
+            $logger->error("La procédure stockée ps_EmployeeEquipeUpdate n'a pas renvoyé de résultat pour l'employé avec l'ID: $id");
+            throw new \RuntimeException("Erreur lors de la mise à jour de l'équipe pour l'employé avec l'ID: $id");
+        }
+
+        return $result[0]['LignesModifiees'];
+    }
+
+
+    /**
+     * @throws Exception
+     */
+    public function getUsers()
+    {
+        $conn = $this->getEntityManager()->getConnection();
+
+        $sql = 'SELECT V.Id AS IdPersonnel, V.Nom AS Nom, IdEquipe AS Equipe
+                FROM v_Personnel V
+                WHERE Id > 0 AND V.Actif = 1
+                ORDER BY V.Nom ASC;';
+        $result = $conn->executeQuery($sql)->fetchAllAssociative();
+
+        return $result;
+
+    }
+
+    /**
+     * @throws Exception
+     */
+    public function setDroitsResponsableEquipe(int $id, int $getIdpersonnel): array
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningDroitEquipeUtilisateurInsertDelete @IdPersonnel = :IdPersonnel, @IdEquipe = :IdEquipe, @Action = :Action';
+        $params = [
+            'IdPersonnel' => $id,
+            'IdEquipe' => 214,
+            'Action' => 22
+        ];
+
+        $conn->executeQuery($sql, $params);
+
+
+
+        return [
+            'IdPersonnel' => $id,
+            'IdDroit' => 214,
+            'IdDroitNiveau' => 22
+        ];
+    }
+
 
 
 }

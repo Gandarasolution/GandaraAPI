@@ -1,0 +1,12 @@
+.git/
+.idea/
+.vscode/
+var/cache/
+var/log/
+config/jwt/*.pem
+vendor/
+var/
+compose.override.yaml
+compose.yaml
+
+tests/

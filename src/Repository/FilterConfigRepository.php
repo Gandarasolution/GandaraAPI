@@ -16,39 +16,103 @@ class FilterConfigRepository extends ServiceEntityRepository
         parent::__construct($registry, PlanningEvenement::class);
     }
 
-    public function get(mixed $types, mixed $keys, LoggerInterface $logger)
+    /**
+     * @throws Exception
+     */
+    public function get(int $idPersonnel, mixed $types, mixed $keys, LoggerInterface $logger)
     {
-        try {
-            $conn = $this->getEntityManager()->getConnection();
-            $sql = 'EXEC ps_GetDynamicFilterOptions @Keys = :Keys, @ViewType = :Types';
-            $params = [
-                'Keys' => trim($keys, '"'),
-                'Types' => $types
-            ];
 
-            $resultSet = $conn->executeQuery($sql, $params)->fetchAllAssociative();
 
-            //$logger->debug("Résultat brut de la procédure stockée", ['resultSet' => $resultSet]);
+        $conn = $this->getEntityManager()->getConnection();
 
-            $structuredData = [];
+        $sql = '
+            EXEC dbo.ps_PlanningFilterOptionsSelect
+                @Keys = :Keys,
+                @ViewType = :ViewType,
+                @IdPersonnel = :IdPersonnel
+        ';
 
-            foreach ($resultSet as $row) {
-                // On récupère la clé (ex: "etat") et la valeur (ex: "En cours")
-                $key = $row['FilterKey'];
-                $value = $row['FilterValue'];
+        $params = [
+            'Keys' => trim($keys, '"'),
+            'ViewType' => $types,
+            'IdPersonnel' => $idPersonnel
+        ];
 
-                // Si la clé n'existe pas encore dans notre tableau final, on l'initialise comme un tableau vide
-                if (!isset($structuredData[$key])) {
-                    $structuredData[$key] = [];
-                }
+        $resultSet = $conn->executeQuery($sql, $params)
+            ->fetchAllAssociative();
 
-                // On ajoute la valeur dans le tableau correspondant à la clé
-                $structuredData[$key][] = $value;
+
+        $logger->debug('Résultat de la requête SQL pour les filtres dynamiques : ' . json_encode($resultSet, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+
+        $structuredData = [];
+        $activeFilter = new \stdClass();
+
+        foreach ($resultSet as $row) {
+
+            if ($row['FilterKey'] === null) {
+                $activeFilter = json_decode(
+                    $row['ActiveFilters'] ?? '{}',
+                    false,
+                    512,
+                    JSON_THROW_ON_ERROR
+                );
+
+                continue;
             }
 
-            return $structuredData;
-        } catch (Exception $e) {
-            throw new \Exception('Erreur lors de l\'exécution de la procédure stockée: ' . $e->getMessage());
+            // Options disponibles
+            $key = $row['FilterKey'];
+            $value = $row['FilterValue'];
+            $label = $row['FilterLabel'];
+            $actif = $row['FilterActif'];
+
+            if (!isset($structuredData[$key])) {
+                $structuredData[$key] = [];
+            }
+
+            $data = [
+                'value' => $value,
+                'label' => $label,
+            ];
+
+            if ($actif !== null) {
+                $data['isActif'] = $actif === 1;
+            }
+
+            $structuredData[$key][] = $data;
         }
+
+        return [
+            'Filters' => $structuredData,
+            'ActiveFilters' => $activeFilter
+        ];
+
+    }
+
+    /**
+     * @throws Exception
+     * @throws \JsonException
+     */
+    public function save(int $getIdpersonnel, mixed $viewType, mixed $activeFilters, LoggerInterface $logger): int
+    {
+
+        $conn = $this->getEntityManager()->getConnection();
+
+        $sql = ' EXEC ps_SessionFiltreInsertUpdate
+            @IdPersonnel = :IdPersonnel,
+            @ClePage = :ViewType,
+            @FiltresJSON = :ActiveFilters';
+        $params = [
+            'IdPersonnel' => $getIdpersonnel,
+            'ViewType' => $viewType,
+            'ActiveFilters' => json_encode(
+                (object) $activeFilters,
+                JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
+            )
+        ];
+
+        $conn->executeStatement($sql, $params);
+
+        return 0;
     }
 }
