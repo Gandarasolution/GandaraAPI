@@ -1,0 +1,12 @@
+gesdinet_jwt_refresh_token:
+    refresh_token_class: App\Security\RedisRefreshToken
+    manager_type: App\Security\RedisRefreshTokenManager
+    ttl: 2592000 # 30 jours
+    single_use: true
+    cookie:
+        enabled: true
+        same_site: lax
+        path: /demo/token
+        http_only: true
+        secure: '%env(bool:COOKIE_SECURE)%' # false en dev HTTP, true en prod HTTPS
+        remove_token_from_body: true

@@ -22,11 +22,19 @@ security:
             pattern: ^/demo/login
             stateless: true
             json_login:
-                check_path: /demo/login # Route interne gérée par le bundle
+                check_path: /demo/login
                 username_path: login
                 password_path: password
                 success_handler: lexik_jwt_authentication.handler.authentication_success
                 failure_handler: lexik_jwt_authentication.handler.authentication_failure
+
+        refresh:
+            pattern: ^/demo/token/(refresh|invalidate)
+            stateless: true
+            refresh_jwt:
+                check_path: /demo/token/refresh
+            logout:
+                path: /demo/token/invalidate
 
         # Protection de tout le reste de l'API
         main:
@@ -43,7 +51,7 @@ security:
 
     # Note: Only the *first* matching rule is applied
     access_control:
-        - { path: ^/demo/login,  roles: PUBLIC_ACCESS }
+        - { path: ^/demo/(login|token/refresh|token/invalidate), roles: PUBLIC_ACCESS }
         - { path: ^/demo/images/user/\d+, roles: PUBLIC_ACCESS, methods: [ GET ] }
         - { path: ^/demo/images/\d+, roles: PUBLIC_ACCESS, methods: [ GET ] }
         - { path: ^/demo/images$, roles: PUBLIC_ACCESS, methods: [ GET ] }

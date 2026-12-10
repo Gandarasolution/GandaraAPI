@@ -15,5 +15,6 @@ framework:
         #app: cache.adapter.apcu
 
         # Namespaced pools use the above "app" backend by default
-        #pools:
-            #my.dedicated.cache: null
+        pools:
+            redis_refresh_token.pool:
+                adapter: cache.adapter.redis

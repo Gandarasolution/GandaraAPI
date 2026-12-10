@@ -23,3 +23,13 @@ services:
 
     # add more service definitions when explicit configuration is needed
     # please note that last definitions always *replace* previous ones
+    App\Security\RedisRefreshTokenManager:
+        arguments:
+            $redisRefreshTokenPool: '@redis_refresh_token.pool'
+
+    gesdinet_jwt_refresh_token.refresh_token_manager:
+        alias: App\Security\RedisRefreshTokenManager
+        public: true
+
+    Gesdinet\JWTRefreshTokenBundle\Model\RefreshTokenManagerInterface:
+        alias: App\Security\RedisRefreshTokenManager

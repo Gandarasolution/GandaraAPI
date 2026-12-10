@@ -9,3 +9,11 @@
 
 controllers:
     resource: routing.controllers
+
+gesdinet_jwt_refresh_token:
+    path: /demo/token/refresh
+    methods: [POST]
+
+gesdinet_jwt_invalidate_token:
+    path: /demo/token/invalidate
+    methods: [POST]
