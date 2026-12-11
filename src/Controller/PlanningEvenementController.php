@@ -135,7 +135,7 @@ class PlanningEvenementController extends AbstractController
             ['IdPlanningEvenement' => $id]
         );
 
-        $result = $this->planningEvenementRepository->findEventById($id, $logger, $idPlanning, $idPlanningVue);
+        $result = $this->planningEvenementRepository->findEventById($id, $logger, $idPlanning, $idPlanningVue, $user->getIdpersonnel());
 
         if (!$result) {
             $this->notifier->notifyPlanningChange(

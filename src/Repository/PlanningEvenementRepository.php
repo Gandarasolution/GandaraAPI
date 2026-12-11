@@ -83,7 +83,6 @@ class PlanningEvenementRepository extends ServiceEntityRepository
             $appointments[]= [
                 'IdPlanningEvenement' => $idRdv,
                 'isLocked' => $isLocked,
-                'isReadOnly' => (bool)$row['isReadOnly'],
                 'Type' => $typeEvenement,
                 'DebutPlanningEvenement' => (int)$row['DebutPlanningEvenement'],
                 'FinPlanningEvenement' => (int)$row['FinPlanningEvenement'],
@@ -124,6 +123,12 @@ class PlanningEvenementRepository extends ServiceEntityRepository
                     'Type'                            => $typeEvenement,
                     'AdresseChantier'                 => $row['AdresseChantier'] ?? null,
                     'Identifiant'                     => $row['Identifiant'] ?? null,
+                    'droits'                          => [
+                        'canAdd'                          => isset($row['canAdd']) ? (bool)$row['canAdd'] : false,
+                        'canEdit'                         => isset($row['canEdit']) ? (bool)$row['canEdit'] : false,
+                        'canDelete'                       => isset($row['canDelete']) ? (bool)$row['canDelete'] : false,
+                        'canView'                         => isset($row['canView']) ? (bool)$row['canView'] : false,
+                    ],
                 ];
             }
         }
@@ -199,13 +204,14 @@ class PlanningEvenementRepository extends ServiceEntityRepository
     /**
      * @throws Exception
      */
-    public function findEventById(int $id, LoggerInterface $logger, int $idPlanning, int $idPlanningVue): array
+    public function findEventById(int $id, LoggerInterface $logger, int $idPlanning, int $idPlanningVue, int $idUser): array
     {
         $conn = $this->getEntityManager()->getConnection();
-        $sql = 'EXEC ps_PlanningEvenementSelect @Id = :Id, @IdPlanningVue = :IdPlanningVue';
+        $sql = 'EXEC ps_PlanningEvenementSelect @Id = :Id, @IdPlanningVue = :IdPlanningVue, @IdUser = :IdUser';
         $params = [
             'Id' => $id,
-            'IdPlanningVue' => $idPlanningVue
+            'IdPlanningVue' => $idPlanningVue,
+            'IdUser' => $idUser
         ];
         $result = $conn->executeQuery($sql, $params)->fetchAssociative();
 
