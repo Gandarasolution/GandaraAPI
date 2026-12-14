@@ -10,19 +10,20 @@ use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 use Symfony\Component\Security\Core\Authorization\Voter\Vote;
 use Symfony\Component\Security\Core\Authorization\Voter\Voter;
 
-class ResourceVoter extends Voter
+class RessourceVoter extends Voter
 {
     public const VIEW = 'RESOURCE_VIEW';
     public const EDIT = 'RESOURCE_EDIT';
     public const SEARCH = 'RESOURCE_SEARCH';
-    public const CREATE = 'RESSOURCE_PERSONNALISE_CREATE';
-    public const MANAGE_PERMISSIONS = 'MANAGE_PERMISSIONS';
+    public const CREATE_RESSOURCE_PERSONNALISE = 'RESSOURCE_PERSONNALISE_CREATE';
+    public const MANAGE_PERMISSIONS_RUBRIQUE_SOCIAL = 'MANAGE_PERMISSIONS_RUBRIQUE_SOCIAL';
+    public const MANAGE_PERMISSIONS_RUBRIQUE_PERSONNALISEE = 'MANAGE_PERMISSIONS_RUBRIQUE_PERSONNALISEE';
 
     public const EDIT_IMAGE_CHANTIER = 'RESOURCE_EDIT_IMAGE_CHANTIER';
     public const EDIT_IMAGE_RUBRIQUE = 'RESOURCE_EDIT_IMAGE_RUBRIQUE';
 
     private const DROITS_SPECIFIQUES = [
-        self::CREATE => [
+        self::CREATE_RESSOURCE_PERSONNALISE => [
             'idDroit' => PlanningPermissionHelper::DROIT_RUBRIQUE_PERSO,
             'niveau'  => PlanningPermissionHelper::NIVEAU_ECRITURE,
         ],
@@ -34,6 +35,14 @@ class ResourceVoter extends Voter
             'idDroit' => PlanningPermissionHelper::DROIT_PROJET,
             'niveau'  => PlanningPermissionHelper::NIVEAU_ECRITURE,
         ],
+        self::MANAGE_PERMISSIONS_RUBRIQUE_PERSONNALISEE => [
+            'idDroit' => 237,
+            'niveau'  => PlanningPermissionHelper::NIVEAU_ECRITURE,
+        ],
+        self::MANAGE_PERMISSIONS_RUBRIQUE_SOCIAL => [
+            'idDroit' => 236,
+            'niveau'  => PlanningPermissionHelper::NIVEAU_ECRITURE,
+        ],
     ];
 
     public function __construct(
@@ -43,7 +52,7 @@ class ResourceVoter extends Voter
 
     protected function supports(string $attribute, mixed $subject): bool
     {
-        if (in_array($attribute, [self::CREATE, self::MANAGE_PERMISSIONS], true)) {
+        if (in_array($attribute, [self::CREATE_RESSOURCE_PERSONNALISE, self::MANAGE_PERMISSIONS_RUBRIQUE_SOCIAL, self::MANAGE_PERMISSIONS_RUBRIQUE_PERSONNALISEE], true)) {
             return true;
         }
 
@@ -77,11 +86,6 @@ class ResourceVoter extends Voter
             return $permissionDetails['hasRight'];
         }
 
-        // 2. Création et gestion des permissions (droit standard 214 niveau 23)
-        if (in_array($attribute, [self::CREATE, self::MANAGE_PERMISSIONS], true)) {
-            $level = $this->permissionHelper->getUserLevel($user);
-            return $level === 23;
-        }
 
         if (!$subject instanceof Planningressource) {
             return false;

@@ -5,6 +5,7 @@ namespace App\Repository;
 use App\Entity\Session;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\Exception;
+use Doctrine\DBAL\ParameterType;
 use Doctrine\Persistence\ManagerRegistry;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
@@ -13,7 +14,7 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 class SecurityRepository extends ServiceEntityRepository
 {
 
-    public function __construct(ManagerRegistry $registry, private UrlGeneratorInterface $router)
+    public function __construct(ManagerRegistry $registry, private UrlGeneratorInterface $router, private LoggerInterface $logger)
     {
         parent::__construct($registry, Session::class);
     }
@@ -21,7 +22,7 @@ class SecurityRepository extends ServiceEntityRepository
     /**
      * @throws Exception
      */
-    public function me(Session $user, LoggerInterface $logger): array
+    public function me(Session $user): array
     {
         $conn = $this->getEntityManager()->getConnection();
 
@@ -80,84 +81,128 @@ class SecurityRepository extends ServiceEntityRepository
     /**
      * @throws Exception
      */
-    public function getPermissions(LoggerInterface $logger): array
+    public function getPermissionsRubrique(int $id): array
     {
         $conn = $this->getEntityManager()->getConnection();
         $sqlEmployeeDroit = '
             SELECT
-                Id,
-                NomPersonnel,
-                PrenomPersonnel,
-                IdDroitNiveau
-            FROM v_Personnel
-            LEFT JOIN ListeDroitUtilisateur ON ListeDroitUtilisateur.IdSalarie = v_Personnel.Id AND ListeDroitUtilisateur.IdDroit = 214
-            WHERE Actif = 1
-            ORDER BY Nom
-        ';
-        $sqlListDroit = '
-            SELECT
-                IdDroitNiveau,
-                LibelleDroitNiveau
-            FROM ListeDroitNiveau
-            WHERE IdDroitNiveau IN (21, 22, 23)
+                P.Id,
+                P.NomPersonnel,
+                P.PrenomPersonnel,
+
+                CAST(
+                    MAX(CASE
+                        WHEN DroitCalc.NiveauEffectif IN (2, 3, 24, 25) THEN 1
+                        ELSE 0
+                    END) AS BIT
+                ) AS canView,
+
+                CAST(
+                    MAX(CASE
+                        WHEN DroitCalc.NiveauEffectif = 24 THEN 1
+                        ELSE 0
+                    END) AS BIT
+                ) AS canAdd,
+
+                CAST(
+                    MAX(CASE
+                        WHEN DroitCalc.NiveauEffectif = 3 THEN 1
+                        ELSE 0
+                    END) AS BIT
+                ) AS canEdit,
+
+                CAST(
+                    MAX(CASE
+                        WHEN DroitCalc.NiveauEffectif = 25 THEN 1
+                        ELSE 0
+                    END) AS BIT
+                ) AS canDelete
+
+            FROM v_Personnel P
+            LEFT JOIN PlanningRessourceListeDroitNiveauUtilisateur DRU
+                ON DRU.IdPersonnel = P.Id
+               AND DRU.IdPlanningRessource = 19526
+            CROSS APPLY (
+                -- Si aucune ligne explicite pour cet employé sur cette ressource : niveau 2 (canView) par défaut
+                SELECT ISNULL(DRU.IdDroitNiveau, 2) AS NiveauEffectif
+            ) DroitCalc
+            WHERE P.Actif = 1
+              AND P.Id <> -1
+            GROUP BY
+                P.Id,
+                P.NomPersonnel,
+                P.PrenomPersonnel;
         ';
 
         $employeeData = $conn->fetchAllAssociative($sqlEmployeeDroit);
-        $allPermissions = $conn->fetchAllAssociative($sqlListDroit);
 
 
-        $employees = [];
-        $permission = [];
+        $employeesPermission= [];
 
         foreach ($employeeData as $row) {
-            if (!isset($employees[$row['Id']])) {
-                $employees[$row['Id']] = [
+            if (!isset($employeesPermission[$row['Id']])) {
+                $employeesPermission[$row['Id']] = [
                     'IdPersonnel' => (int)$row['Id'],
                     'NomPersonnel' => $row['NomPersonnel'],
                     'PrenomPersonnel' => $row['PrenomPersonnel'],
-                    'IdDroit' => (int)($row['IdDroitNiveau'] ?? 21), // Niveau par défaut si aucun droit trouvé
+                    'droits' => [
+                        'canView' => (bool)($row['canView'] ?? false),
+                        'canAdd' => (bool)($row['canAdd'] ?? false),
+                        'canEdit' => (bool)($row['canEdit'] ?? false),
+                        'canDelete' => (bool)($row['canDelete'] ?? false),
+                    ],
                 ];
             }
         }
 
-        foreach ($allPermissions as $row) {
-            if (!isset($permission[$row['IdDroitNiveau']])) {
-                $permission[$row['IdDroitNiveau']] = [
-                    'IdDroit' => (int)$row['IdDroitNiveau'],
-                    'LibelleDroit' => $row['LibelleDroitNiveau'],
-                ];
-            }
-        }
 
-        $employees = array_values($employees);
-        $permissions = array_values($permission);
-
-        return ['employees' => $employees, 'permissions' => $permissions];
+        return array_values($employeesPermission);
 
     }
 
     /**
      * @throws \Throwable
      */
-    public function bulkUpdatePermissions(mixed $updates, LoggerInterface $logger): void
+    public function bulkUpdatePermissionsRubrique(array $data, int $idPlanningRessource): void
     {
+
         $conn = $this->getEntityManager()->getConnection();
 
-        $conn->transactional(function ($conn) use ($updates) {
-
-            $sql = 'EXEC ps_PlanningDroitUpdate @IdPersonnel = ?, @IdDroitNiveau = ?';
+        $conn->transactional(function ($conn) use ($data, $idPlanningRessource) {
+            $mappingNiveaux = [
+                'canView' => 2,
+                'canEdit' => 3,
+                'canAdd' => 24,
+                'canDelete' => 25,
+            ];
+            $sql = 'EXEC dbo.ps_PlanningRessourceDroitUpdate @IdPersonnel = ?, @ListeIdDroitNiveau = ?, @IdPlanningRessource = ?';
             $stmt = $conn->prepare($sql);
 
-            foreach ($updates as $update) {
-                if (!isset($update['IdPersonnel']) || !isset($update['IdDroit'])) {
+            foreach ($data as $update) {
+                if (!isset($update['IdPersonnel']) || !isset($update['droits']) || !is_array($update['droits'])) {
                     throw new BadRequestHttpException("Structure des données invalide.");
                 }
 
-                $stmt->bindValue(1, (int)$update['IdPersonnel']);
-                $stmt->bindValue(2, (int)$update['IdDroit']);
+                $niveauxActifs = [];
+
+                foreach ($mappingNiveaux as $cleDroit => $idNiveau) {
+                    if (!empty($update['droits'][$cleDroit])) {
+                        $niveauxActifs[] = $idNiveau;
+                    }
+                }
+
+                // Si aucun droit n'est actif (tous à false), on force le niveau 1 ("Aucun droit")
+                $listeIdDroitNiveau = !empty($niveauxActifs) ? implode(',', $niveauxActifs) : '1';
+
+                $stmt->bindValue(1, (int) $update['IdPersonnel'], ParameterType::INTEGER);
+                $stmt->bindValue(2, $listeIdDroitNiveau, ParameterType::STRING);
+                $stmt->bindValue(3, $idPlanningRessource, ParameterType::INTEGER);
                 $stmt->executeStatement();
             }
         });
     }
+
+
+
 }
 

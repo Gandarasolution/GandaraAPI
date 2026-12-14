@@ -6,6 +6,7 @@ use App\Entity\Planningressource;
 use App\Entity\Session;
 use App\Repository\PlanningRessourceRepository;
 use App\Repository\SecurityRepository;
+use App\Security\Voter\RessourceVoter;
 use App\Service\MercureNotificationService;
 use App\Service\PlanningPermissionHelper;
 use Doctrine\DBAL\Exception;
@@ -275,7 +276,7 @@ class PlanningRessourceController extends abstractController
             type: 'object'
         )
     )]
-    #[IsGranted('RESSOURCE_PERSONNALISE_CREATE', message: 'Vous n\'avez pas la permission de créer cette ressource.')]
+    #[IsGranted(RessourceVoter::CREATE_RESSOURCE_PERSONNALISE, message: 'Vous n\'avez pas la permission de créer cette ressource.')]
     public function createPlaningRessource(Request $request, #[CurrentUser] Session $user, LoggerInterface $logger): JsonResponse
     {
 
@@ -376,18 +377,17 @@ class PlanningRessourceController extends abstractController
         // Appel à la méthode de mise à jour dans le repository
         $result = $this->planningRessourceRepository->updateRessource($id, $data, $logger, $user->getIdpersonnel());
 
-        if ($result['LignesModifiees'] > 0) {
 
-            $this->notifier->notifyPlanningChange(
-                $idPlanning,
-                'RESSOURCE_UPDATED',
-                $user->getIdpersonnel(),
-                $result['data']
-            );
 
-            return $this->json(['message' => 'Ressource mise à jour avec succès', 'data' => $result['data']]);
-        } else {
-            return $this->json(['message' => 'Aucune modification apportée ou ressource introuvable.'], 400);        }
+        $this->notifier->notifyPlanningChange(
+            $idPlanning,
+            'RESSOURCE_UPDATED',
+            $user->getIdpersonnel(),
+            $result
+        );
+
+        return $this->json(['message' => 'Ressource mise à jour avec succès', 'data' => $result]);
+
     }
 
 }

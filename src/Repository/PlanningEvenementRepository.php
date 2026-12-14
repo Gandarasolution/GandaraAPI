@@ -34,7 +34,6 @@ class PlanningEvenementRepository extends ServiceEntityRepository
 
     private function structuredData(array $data, int $idPlanning): array
     {
-
         if (isset($data['IdPlanningEvenement'])) {
             $data = [$data];
         }
@@ -67,7 +66,7 @@ class PlanningEvenementRepository extends ServiceEntityRepository
         //$baseImageUrl = 'http://localhost:8000' . $baseImageUrl;
         $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
-        foreach($data as $row){
+        foreach ($data as $row) {
             $idRdv = (int)$row['IdPlanningEvenement'];
             $isLocked = false;
             $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $idRdv;
@@ -76,32 +75,51 @@ class PlanningEvenementRepository extends ServiceEntityRepository
                 $isLocked = true;
             }
 
-            $idRdv = (int)$row['IdPlanningEvenement'];
             $idRessource = (int)$row['IdPlanningRessource'];
             $typeEvenement = $row['Type'] ?? 'Inconnu';
 
-            $appointments[]= [
-                'IdPlanningEvenement' => $idRdv,
-                'isLocked' => $isLocked,
-                'Type' => $typeEvenement,
-                'DebutPlanningEvenement' => (int)$row['DebutPlanningEvenement'],
-                'FinPlanningEvenement' => (int)$row['FinPlanningEvenement'],
+            $image = null;
+            if (!empty($row['IdImagePlanningEtat'])) {
+                $image = [
+                    'image' => $baseImageUrl . $row['IdImagePlanningEtat'],
+                    'id'    => $row['IdImagePlanningEtat']
+                ];
+            }
+
+            $estVerrouilleEtat = isset($row['EstVerrouillePlanningEtat']) && (int)$row['EstVerrouillePlanningEtat'] === 1;
+
+            $appointments[] = [
+                'IdPlanningEvenement'         => $idRdv,
+                'isLocked'                    => $isLocked || $estVerrouilleEtat,
+                'Type'                        => $typeEvenement,
+                'DebutPlanningEvenement'      => (int)$row['DebutPlanningEvenement'],
+                'FinPlanningEvenement'        => (int)$row['FinPlanningEvenement'],
                 'AnnotationPlanningEvenement' => $row['AnnotationPlanningEvenement'],
-                'Etiquette' => [
-                    'IdPlanningEtiquette' => $row['IdPlanningEtiquette'] ?? null,
-                    'LibelleLongPlanningEtiquette' => $row['LibelleLongPlanningEtiquette'] ?? null,
-                    'LibelleCourtPlanningEtiquette' => $row['LibelleCourtPlanningEtiquette'] ?? null
+                'Etiquette'                   => [
+                    'IdPlanningEtiquette'            => $row['IdPlanningEtiquette'] ?? null,
+                    'LibelleLongPlanningEtiquette'   => $row['LibelleLongPlanningEtiquette'] ?? null,
+                    'LibelleCourtPlanningEtiquette'  => $row['LibelleCourtPlanningEtiquette'] ?? null
                 ],
-                'IdPlanningRessource' => $idRessource,
-                'IdEmploye' => (int)$row['IdEmployee'],
-                'PlanningEvenementPriorite' => (int)($row['PlanningEvenementPriorite'] ?? 0)
+                'IdPlanningRessource'         => $idRessource,
+                'IdEmploye'                   => (int)$row['IdEmployee'],
+                'PlanningEvenementPriorite'   => (int)($row['PlanningEvenementPriorite'] ?? 0),
+
+                // Nouvelles valeurs liées à PlanningEtat
+                'IdPlanningEtat'              => isset($row['IdPlanningEtat']) ? (int)$row['IdPlanningEtat'] : null,
+                'EstHachurePlanningEtat'      => isset($row['EstHachurePlanningEtat']) && (int)$row['EstHachurePlanningEtat'] === 1,
+                'EstVerrouillePlanningEtat'   => $estVerrouilleEtat,
+                'CouleurBordurePlanningEtat'  => $row['CouleurBordurePlanningRessource'] ?? null,
+                'CouleurFondPlanningEtat'     => $row['CouleurFondPlanningRessource'] ?? null,
+                'CouleurTextePlanningEtat'    => $row['CouleurTextePlanningRessource'] ?? null,
+                'Image'                       => $image,
             ];
+
 
             $image = null;
             if (!empty($row['IdPlanningImage'])) {
                 $image = [
                     'image' => $baseImageUrl . $row['IdPlanningImage'],
-                    'id' => $row['IdPlanningImage']
+                    'id'    => $row['IdPlanningImage']
                 ];
             }
 
@@ -124,10 +142,10 @@ class PlanningEvenementRepository extends ServiceEntityRepository
                     'AdresseChantier'                 => $row['AdresseChantier'] ?? null,
                     'Identifiant'                     => $row['Identifiant'] ?? null,
                     'droits'                          => [
-                        'canAdd'                          => isset($row['canAdd']) ? (bool)$row['canAdd'] : false,
-                        'canEdit'                         => isset($row['canEdit']) ? (bool)$row['canEdit'] : false,
-                        'canDelete'                       => isset($row['canDelete']) ? (bool)$row['canDelete'] : false,
-                        'canView'                         => isset($row['canView']) ? (bool)$row['canView'] : false,
+                        'canAdd'    => isset($row['canAdd']) ? (bool)$row['canAdd'] : false,
+                        'canEdit'   => isset($row['canEdit']) ? (bool)$row['canEdit'] : false,
+                        'canDelete' => isset($row['canDelete']) ? (bool)$row['canDelete'] : false,
+                        'canView'   => isset($row['canView']) ? (bool)$row['canView'] : false,
                     ],
                 ];
             }
@@ -135,9 +153,6 @@ class PlanningEvenementRepository extends ServiceEntityRepository
 
         return [
             'appointments' => $appointments,
-
-            // array_values() enlève les clés (les IDs) du tableau associatif
-            // pour générer un vrai tableau JSON avec des crochets [ {..}, {..} ]
             'ressources'   => array_values($ressources)
         ];
     }

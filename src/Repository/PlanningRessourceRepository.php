@@ -30,17 +30,31 @@ class PlanningRessourceRepository extends ServiceEntityRepository
         $data = $conn->executeQuery($sql, $params)->fetchAllAssociative();
 
         $structuredData = [];
+
+        $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        //$baseImageUrl = 'http://localhost:8000' . $baseImageUrl;
+        $baseImageUrl = str_replace('999999', '', $baseImageUrl);
+
         foreach($data as $row) {
+            $image = null;
+            if (!empty($row['IdPlanningImage'])) {
+                $image = [
+                    'image' => $baseImageUrl . $row['IdPlanningImage'],
+                    'id' => $row['IdPlanningImage']
+                ];
+            }
+
             $structuredData[] = [
-                'IdPlanningRessource' => $row['IdPlanningRessource'],
-                'LibellePlanningRessource' => $row['LibellePlanningRessource'],
-                'Type' => $row['Type'],
-                'IdImage' => $row['IdImage'],
-                'Actif' => (int)$row['Actif'] === 1,
-                'CouleurFondPlanningRessource' => $row['CouleurFondPlanningRessource'],
+                'IdPlanningRessource'             => $row['IdPlanningRessource'],
+                'LibellePlanningRessource'        => $row['LibellePlanningRessource'],
+                'Type'                            => $row['Type'],
+                'Image'                           => $image,
+                'Actif'                           => (int)$row['Actif'] === 1,
+                'CouleurFondPlanningRessource'    => $row['CouleurFondPlanningRessource'],
                 'CouleurBordurePlanningRessource' => $row['CouleurBordurePlanningRessource'],
-                'CouleurTextePlanningRessource' => $row['CouleurTextePlanningRessource'],
-                'CodePlanningRessource' => $row['CodePlanningRessource']
+                'CouleurTextePlanningRessource'   => $row['CouleurTextePlanningRessource'],
+                'CodePlanningRessource'           => $row['CodePlanningRessource'],
+                'EstPlanifiablePlanningRessource' => (int)$row['EstPlanifiablePlanningRessource'] === 1
             ];
         }
 
@@ -105,7 +119,8 @@ class PlanningRessourceRepository extends ServiceEntityRepository
                 @CodePlanningRessource = :CodePlanningRessource,
                 @Actif = :Actif,
                 @LibellePlanningRessource = :LibellePlanningRessource,
-                @IdUser = :IdUser
+                @IdUser = :IdUser,
+                @EstPlanifiablePlanningRessource = :EstPlanifiablePlanningRessource
         ';
         $params = [
             'Id' => $id,
@@ -116,16 +131,13 @@ class PlanningRessourceRepository extends ServiceEntityRepository
             'CodePlanningRessource' => $data['CodePlanningRessource'] ?? null,
             'Actif' => (int)($data['Actif'] ?? 1),
             'LibellePlanningRessource' => $data['LibellePlanningRessource'] ?? null,
-            'IdUser' => $idUser
+            'IdUser' => $idUser,
+            'EstPlanifiablePlanningRessource' => (int)($data['EstPlanifiablePlanningRessource'] ?? 1)
         ];
 
         $row = $conn->executeQuery($sql, $params)->fetchAssociative();
 
         $logger->debug('Résultat de la mise à jour de la ressource', ['result' => $row]);
-
-        if (!$row) {
-            throw new \RuntimeException("La procédure stockée n'a retourné aucun résultat pour la ressource $id.");
-        }
 
 
         $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
