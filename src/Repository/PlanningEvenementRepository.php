@@ -309,7 +309,17 @@ class PlanningEvenementRepository extends ServiceEntityRepository
 
 
         $conn = $this->getEntityManager()->getConnection();
-        $sql = 'EXEC ps_PlanningEvenementUpdate @IdEvenement = :IdEvenement, @IdEmploye = :IdEmploye, @DebutPlanningEvenement = :DebutPlanningEvenement, @FinPlanningEvenement = :FinPlanningEvenement, @AnnotationPlanningEvenement = :AnnotationPlanningEvenement, @IdPlanningRessource = :IdPlanningRessource, @IdPlanningEtiquette = :IdPlanningEtiquette, @Priorite = :Priorite, @IdUser = :IdUser';
+        $sql = 'EXEC ps_PlanningEvenementUpdate
+                    @IdEvenement = :IdEvenement,
+                    @IdEmploye = :IdEmploye,
+                    @DebutPlanningEvenement = :DebutPlanningEvenement,
+                    @FinPlanningEvenement = :FinPlanningEvenement,
+                    @AnnotationPlanningEvenement = :AnnotationPlanningEvenement,
+                    @IdPlanningRessource = :IdPlanningRessource,
+                    @IdPlanningEtiquette = :IdPlanningEtiquette,
+                    @IdPlanningEtat = :IdPlanningEtat,
+                    @Priorite = :Priorite,
+                    @IdUser = :IdUser';
         $params = [
             'IdEvenement' => $id,
             'IdEmploye' => $data['IdEmploye'] ?? null,
@@ -319,6 +329,7 @@ class PlanningEvenementRepository extends ServiceEntityRepository
             'IdPlanningRessource' => $data['IdPlanningRessource'] ?? ($data['Ressource']['IdPlanningRessource'] ?? null) ?? null,
             'IdPlanningEtiquette' => $data['IdPlanningEtiquette'] ?? null,
             'Priorite' => $data['PlanningEvenementPriorite'],
+            'IdPlanningEtat' => $data['IdPlanningEtat'] ?? null,
             'IdUser' => $idUser
         ];
         $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
@@ -508,5 +519,49 @@ class PlanningEvenementRepository extends ServiceEntityRepository
 
         return $conn->executeQuery($sql, $params)->fetchAssociative();
 
+    }
+
+    public function getPlanningEtat(string $type)
+    {
+        $mappingTypes = [
+            'Chantier' => 2,
+            'Paie' => 238,
+            'Rubrique Perso' => 237,
+        ];
+
+
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningEtatSelect @IdTypeDocument = :Type';
+        $params = [
+            'Type' => $mappingTypes[$type] ?? null
+        ];
+
+        return $conn->executeQuery($sql, $params)->fetchAllAssociative();
+    }
+
+    public function setPlanningEtat(string $id, array $data)
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningEtatInsertUpdateDelete
+                    @IdPlanningEtat = :IdPlanningEtat,
+                    @LibellePlanningEtat = :LibellePlanningEtat,
+                    @CouleurFondPlanningEtat = :CouleurFondPlanningEtat,
+                    @CouleurTextePlanningEtat = :CouleurTextePlanningEtat,
+                    @CouleurBordurePlanningEtat = :CouleurBordurePlanningEtat,
+                    @EstVerrouillePlanningEtat = :EstVerrouillePlanningEtat,
+                    @EstHachurePlanningEtat = :EstHachurePlanningEtat,
+                    @IdImagePlanningEtat = :IdImagePlanningEtat';
+        $params = [
+            'IdPlanningEtat' => $id,
+            'LibellePlanningEtat' => $data['LibellePlanningEtat'] ?? null,
+            'CouleurFondPlanningEtat' => $data['CouleurFondPlanningEtat'] ?? null,
+            'CouleurTextePlanningEtat' => $data['CouleurTextePlanningEtat'] ?? null,
+            'CouleurBordurePlanningEtat' => $data['CouleurBordurePlanningEtat'] ?? null,
+            'EstVerrouillePlanningEtat' => $data['EstVerrouillePlanningEtat'] ?? null,
+            'EstHachurePlanningEtat' => $data['EstHachurePlanningEtat'] ?? null,
+            'IdImagePlanningEtat' => $data['IdImagePlanningEtat'] ?? null,
+        ];
+
+        return $conn->executeQuery($sql, $params)->fetchAssociative();
     }
 }

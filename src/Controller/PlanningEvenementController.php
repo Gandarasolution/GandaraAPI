@@ -41,11 +41,25 @@ class PlanningEvenementController extends AbstractController
         private readonly PlanningPermissionHelper            $permissionHelper
     ){}
 
+    /**
+     * @throws Exception
+     */
+    #[Route('/etat/{type}', name: 'api_evenements_etat', methods: ['GET'])]
+    #[OA\Parameter(name: 'type', in: 'path', description: 'Type de ressource', schema: new OA\Schema(type: 'string', enum: ['Chantier', 'Paie', 'Rubrique Perso']))]
+    #[OA\Response(response: 200, description: 'Liste des états d\'un type de ressource')]
+    public function getPlanningEtat(string $type, Request $request): JsonResponse
+    {
+
+        $result = $this->planningEvenementRepository->getPlanningEtat($type);
+        return $this->json(['data' => $result]);
+
+    }
+
 
     /**
      * @throws Exception
      */
-    #[Route('/{dateStart}/{dateEnd}', name: 'api_evenements_index', methods: ['GET'])]
+    #[Route('/{dateStart}/{dateEnd}', name: 'api_evenements_index', requirements: ['dateStart' => '\d{4}-\d{2}-\d{2}', 'dateEnd'   => '\d{4}-\d{2}-\d{2}'], methods: ['GET'])]
     #[OA\Parameter(name: 'dateStart', in: 'path', description: 'Date de début (ex: 2024-01-01)', schema: new OA\Schema(type: 'string', format: 'date'))]
     #[OA\Parameter(name: 'dateEnd', in: 'path', description: 'Date de fin (ex: 2024-12-31)', schema: new OA\Schema(type: 'string', format: 'date'))]
     #[OA\Parameter(name: 'idEmployee', in: 'query', description: 'Id de l\'employée', schema: new OA\Schema(type: 'integer'))]
@@ -542,6 +556,28 @@ class PlanningEvenementController extends AbstractController
         );
 
         return $this->json(['data' => ['NouvelIdEvenement' => $result['IdPlanningEvenement']]], 200);
+    }
+
+
+    /**
+     * @throws Exception
+     */
+    #[Route('/etat/{id}', name: 'api_evenements_etat_set', methods: ['PUT'], requirements: ['id' => '\d+'])]
+    #[OA\Parameter(name: 'id', in: 'path', description: 'Id de l\'état')]
+    #[OA\Response(response: 200, description: 'État mis à jour avec succès')]
+    public function setPlanningEtat(string $id, Request $request): JsonResponse
+    {
+        $data = $request->toArray();
+
+        $this->logger->debug('Appel de la mise à jour de l\'état du planning', ['payload' => $data]);
+
+        if ($data === []) {
+            return $this->json(['message' => 'Données JSON invalides.'], 400);
+        }
+
+        $result = $this->planningEvenementRepository->setPlanningEtat($id, $data);
+        return $this->json(['data' => $result]);
+
     }
 
 

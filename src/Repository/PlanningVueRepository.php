@@ -530,9 +530,9 @@ class PlanningVueRepository extends ServiceEntityRepository
         $conn = $this->getEntityManager()->getConnection();
 
         $sql = 'EXEC ps_PlanningAffichageConfigSelect
-        @IdPersonnel = :IdPersonnel,
-        @TypeSupport = :TypeSupport,
-        @TypeEvenement = :TypeEvenement';
+            @IdPersonnel = :IdPersonnel,
+            @TypeSupport = :TypeSupport,
+            @TypeEvenement = :TypeEvenement';
 
         $params = [
             'IdPersonnel'   => $idPersonnel,
