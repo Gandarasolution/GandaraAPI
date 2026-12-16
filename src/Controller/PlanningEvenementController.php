@@ -56,6 +56,24 @@ class PlanningEvenementController extends AbstractController
     }
 
 
+
+    #[Route('/etat/{id}/delete-impact', name: 'api_evenements_etat_delete_impact', methods: ['GET'], requirements: ['id' => '\d+'])]
+    #[OA\Parameter(name: 'id', in: 'path', description: 'Id de l\'état')]
+    #[OA\Response(response: 200, description: 'Liste des états d\'un type de ressource')]
+    public function getPlanningEtatDeleteImpact(int $id, Request $request): JsonResponse
+    {
+
+        $nombreEvenements = $this->planningEvenementRepository->checkPlanningEtat($id);
+
+        if ($nombreEvenements > 0) {
+            return $this->json(['message' => 'Impossible de supprimer cet état car il est utilisé par ' . $nombreEvenements . ' événement(s).'], 409);
+        }
+
+        return $this->json(['message' => 'Aucun événement n\'utilise cet état, suppression possible.'], 200);
+
+    }
+
+
     /**
      * @throws Exception
      */
@@ -398,6 +416,17 @@ class PlanningEvenementController extends AbstractController
     }
 
 
+    #[Route('/etat/{id}', name: 'api_evenements_etat_delete', methods: ['DELETE'], requirements: ['id' => '\d+'])]
+    #[OA\Parameter(name: 'id', in: 'path', description: 'Id de l\'état')]
+    #[OA\Response(response: 200, description: 'État supprimé avec succès')]
+    public function deletePlanningEtat(int $id, Request $request): JsonResponse
+    {
+        $result = $this->planningEvenementRepository->deletePlanningEtat($id);
+        return $this->json(['data' => $result]);
+
+    }
+
+
     /**
      * @throws Exception
      * @throws InvalidArgumentException
@@ -579,6 +608,27 @@ class PlanningEvenementController extends AbstractController
         return $this->json(['data' => $result]);
 
     }
+
+    /**
+     * @throws Exception
+     */
+    #[Route('/etat', name: 'api_evenements_etat_add', methods: ['POST'])]
+    #[OA\Response(response: 200, description: 'État ajouté avec succès')]
+    public function addPlanningEtat(Request $request): JsonResponse
+    {
+        $data = $request->toArray();
+
+        $this->logger->debug('Appel de la mise à jour de l\'état du planning', ['payload' => $data]);
+
+        if ($data === []) {
+            return $this->json(['message' => 'Données JSON invalides.'], 400);
+        }
+
+        $result = $this->planningEvenementRepository->addPlanningEtat($data);
+        return $this->json(['data' => $result]);
+
+    }
+
 
 
     /**

@@ -108,10 +108,21 @@ class PlanningEvenementRepository extends ServiceEntityRepository
                 'IdPlanningEtat'              => isset($row['IdPlanningEtat']) ? (int)$row['IdPlanningEtat'] : null,
                 'EstHachurePlanningEtat'      => isset($row['EstHachurePlanningEtat']) && (int)$row['EstHachurePlanningEtat'] === 1,
                 'EstVerrouillePlanningEtat'   => $estVerrouilleEtat,
-                'CouleurBordurePlanningEtat'  => $row['CouleurBordurePlanningRessource'] ?? null,
-                'CouleurFondPlanningEtat'     => $row['CouleurFondPlanningRessource'] ?? null,
-                'CouleurTextePlanningEtat'    => $row['CouleurTextePlanningRessource'] ?? null,
-                'Image'                       => $image,
+                'CouleurBordurePlanningEtat'  => $row['CouleurBordurePlanningEtat'] ?? null,
+                'CouleurFondPlanningEtat'     => $row['CouleurFondPlanningEtat'] ?? null,
+                'CouleurTextePlanningEtat'    => $row['CouleurTextePlanningEtat'] ?? null,
+
+
+                'Etat'                        => [
+                    'IdPlanningEtat'              => isset($row['IdPlanningEtat']) ? (int)$row['IdPlanningEtat'] : null,
+                    'LibellePlanningEtat'         => $row['LibellePlanningEtat'] ?? null,
+                    'EstHachurePlanningEtat'      => isset($row['EstHachurePlanningEtat']) && (int)$row['EstHachurePlanningEtat'] === 1,
+                    'EstVerrouillePlanningEtat'   => $estVerrouilleEtat,
+                    'CouleurBordurePlanningEtat'  => $row['CouleurBordurePlanningEtat'] ?? null,
+                    'CouleurFondPlanningEtat'     => $row['CouleurFondPlanningEtat'] ?? null,
+                    'CouleurTextePlanningEtat'    => $row['CouleurTextePlanningEtat'] ?? null,
+                    'Image'                       => $image,
+                ]
             ];
 
 
@@ -536,7 +547,31 @@ class PlanningEvenementRepository extends ServiceEntityRepository
             'Type' => $mappingTypes[$type] ?? null
         ];
 
-        return $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+
+        $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        //$baseImageUrl = 'http://localhost:8000' . $baseImageUrl;
+        $baseImageUrl = str_replace('999999', '', $baseImageUrl);
+
+        foreach ($result as &$row) {
+            if (!empty($row['IdImagePlanningEtat'])) {
+                $row['Image'] = [
+                    'image' => $baseImageUrl . $row['IdImagePlanningEtat'],
+                    'id'    => $row['IdImagePlanningEtat']
+                ];
+            } else {
+                $row['Image'] = null;
+            }
+
+            $row['EstVerrouillePlanningEtat'] = isset($row['EstVerrouillePlanningEtat']) && (int)$row['EstVerrouillePlanningEtat'] === 1;
+            $row['EstHachurePlanningEtat'] = isset($row['EstHachurePlanningEtat']) && (int)$row['EstHachurePlanningEtat'] === 1;
+            $row['ActifPlanningEtat'] = isset($row['ActifPlanningEtat']) && (int)$row['ActifPlanningEtat'] === 1;
+        }
+        unset($row);
+
+        return $result;
     }
 
     public function setPlanningEtat(string $id, array $data)
@@ -563,5 +598,55 @@ class PlanningEvenementRepository extends ServiceEntityRepository
         ];
 
         return $conn->executeQuery($sql, $params)->fetchAssociative();
+    }
+
+    public function addPlanningEtat(array $data)
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningEtatInsertUpdateDelete
+                    @LibellePlanningEtat = :LibellePlanningEtat,
+                    @CouleurFondPlanningEtat = :CouleurFondPlanningEtat,
+                    @CouleurTextePlanningEtat = :CouleurTextePlanningEtat,
+                    @CouleurBordurePlanningEtat = :CouleurBordurePlanningEtat,
+                    @EstVerrouillePlanningEtat = :EstVerrouillePlanningEtat,
+                    @EstHachurePlanningEtat = :EstHachurePlanningEtat,
+                    @IdImagePlanningEtat = :IdImagePlanningEtat,
+                    @IdTypeDocument = :IdTypeDocument';
+        $params = [
+            'LibellePlanningEtat' => $data['LibellePlanningEtat'] ?? null,
+            'CouleurFondPlanningEtat' => $data['CouleurFondPlanningEtat'] ?? null,
+            'CouleurTextePlanningEtat' => $data['CouleurTextePlanningEtat'] ?? null,
+            'CouleurBordurePlanningEtat' => $data['CouleurBordurePlanningEtat'] ?? null,
+            'EstVerrouillePlanningEtat' => $data['EstVerrouillePlanningEtat'] ?? null,
+            'EstHachurePlanningEtat' => $data['EstHachurePlanningEtat'] ?? null,
+            'IdImagePlanningEtat' => $data['IdImagePlanningEtat'] ?? null,
+            'IdTypeDocument' => $data['IdTypeDocument'] ?? null,
+        ];
+
+        return $conn->executeQuery($sql, $params)->fetchAssociative();
+    }
+
+    public function deletePlanningEtat(int $id)
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningEtatInsertUpdateDelete @IdPlanningEtat = :IdPlanningEtat, @IsDelete = 1';
+        $params = [
+            'IdPlanningEtat' => $id,
+        ];
+
+        return $conn->executeQuery($sql, $params)->fetchAssociative();
+    }
+
+    public function checkPlanningEtat(int $id)
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'SELECT COUNT(IdPlanningEvenement) AS NombreEvenements
+                FROM PlanningEvenement
+                WHERE IdPlanningEtat = :IdPlanningEtat';
+        $params = [
+            'IdPlanningEtat' => $id,
+        ];
+
+        return $conn->executeQuery($sql, $params)->fetchAssociative()['NombreEvenements'] ?? 0;
     }
 }
