@@ -42,9 +42,9 @@ class PlanningTypesJourRepository
     {
         $sql = 'EXEC ps_PlanningTypeJourUpdate @Libelle = ?, @Code = ?, @CouleurFond = ?, @CouleurText = ?, @IsItalic = ?, @IsBold = ?, @IdPlanningVue = ?';
         $this->connection->executeQuery($sql,
-            [$data['Libelle'], $data['Id'], $data['CouleurFond'], $data['CouleurTexte'], $data['isItalic'], $data['isBold'], $data['IdPlanningVue'] ?? null]
+            [$data['Libelle'], $data['Code'], $data['CouleurFond'], $data['CouleurTexte'], $data['isItalic'], $data['isBold'], $data['IdPlanningVue'] ?? null]
         );
-        return $this->getTypesJour();
+        return $this->getTypesJour($data['IdPlanningVue'] ?? null);
     }
 
     public function removeTypeJour(string $id, int $numberDayCheck): array
@@ -97,11 +97,11 @@ class PlanningTypesJourRepository
      * @param mixed $orderedDayTypes
      * @return array
      */
-    public function reorderTypesJour(mixed $orderedDayTypes): array
+    public function reorderTypesJour(mixed $orderedDayTypes, int $idPlanningVue): array
     {
-        $sql = 'EXEC ps_PlanningTypeJourReorder @OrderedDayTypes = ?';
-        $this->connection->executeQuery($sql, [json_encode($orderedDayTypes)]);
-        return $this->getTypesJour();
+        $sql = 'EXEC ps_PlanningTypeJourReorder @OrderedDayTypes = ?, @IdPlanningVue = ?';
+        $this->connection->executeQuery($sql, [json_encode($orderedDayTypes), $idPlanningVue]);
+        return $this->getTypesJour($idPlanningVue);
     }
 
 }
