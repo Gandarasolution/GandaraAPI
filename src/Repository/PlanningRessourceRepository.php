@@ -215,7 +215,7 @@ class PlanningRessourceRepository extends ServiceEntityRepository
                 'CouleurFondPlanningRessource' => $row['CouleurFondPlanningRessource'] ?? null,
                 'CouleurBordurePlanningRessource' => $row['CouleurBordurePlanningRessource'] ?? null,
                 'CouleurTextePlanningRessource' => $row['CouleurTextePlanningRessource'] ?? null,
-                'Type' => 'Projet',
+                'Type' => 'Chantier',
                 'CodePlanningRessource' => $row['Code'] ?? null,
                 'Pole' => $row['DesignationPoleActivite'] ?? null,
                 'ChargeAffaire' => $row['ChargeAffaire'] ?? null,
