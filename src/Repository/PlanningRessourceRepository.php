@@ -235,6 +235,9 @@ class PlanningRessourceRepository extends ServiceEntityRepository
                 'RPF' => $row['RPF'] ?? null,
                 'AP' => $row['AP'] ?? null,
                 'SP' => $row['SP'] ?? null,
+                'droits' => [
+                    'canView' => true
+                ]
             ];
         }
 
@@ -290,6 +293,9 @@ class PlanningRessourceRepository extends ServiceEntityRepository
                 'CodePlanningRessource' => $row['CodePlanningRessource'],
                 'Category' => $row['Category'],
                 'Verrou' => (int)$row['Verrou'] === 1,
+                'droits' => [
+                    'canView' => true
+                ]
             ];
         }
 
@@ -343,7 +349,10 @@ class PlanningRessourceRepository extends ServiceEntityRepository
                 'Actif' => (int)$row['Actif'] === 1,
                 'CodePlanningRessource' => $row['CodePlanningRessource'],
                 'Verrou' => (int)$row['Verrou'] === 1,
-                'Type' => 'Rubrique Perso'
+                'Type' => 'Rubrique Perso',
+                'droits' => [
+                    'canView' => true
+                ]
             ];
         }
 

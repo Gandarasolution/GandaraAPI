@@ -85,47 +85,44 @@ class SecurityRepository extends ServiceEntityRepository
     {
         $conn = $this->getEntityManager()->getConnection();
         $sqlEmployeeDroit = '
-            SELECT
+           SELECT
                 P.Id,
                 P.NomPersonnel,
                 P.PrenomPersonnel,
 
                 CAST(
                     MAX(CASE
-                        WHEN DroitCalc.NiveauEffectif IN (2, 3, 24, 25) THEN 1
+                        WHEN DRU.IdDroitNiveau IN (2, 3, 24, 25) THEN 1
                         ELSE 0
                     END) AS BIT
                 ) AS canView,
 
                 CAST(
                     MAX(CASE
-                        WHEN DroitCalc.NiveauEffectif = 24 THEN 1
+                        WHEN DRU.IdDroitNiveau = 24 THEN 1
                         ELSE 0
                     END) AS BIT
                 ) AS canAdd,
 
                 CAST(
                     MAX(CASE
-                        WHEN DroitCalc.NiveauEffectif = 3 THEN 1
+                        WHEN DRU.IdDroitNiveau = 3 THEN 1
                         ELSE 0
                     END) AS BIT
                 ) AS canEdit,
 
                 CAST(
                     MAX(CASE
-                        WHEN DroitCalc.NiveauEffectif = 25 THEN 1
+                        WHEN DRU.IdDroitNiveau = 25 THEN 1
                         ELSE 0
                     END) AS BIT
                 ) AS canDelete
 
             FROM v_Personnel P
-            LEFT JOIN PlanningRessourceListeDroitNiveauUtilisateur DRU
+            INNER JOIN PlanningRessourceListeDroitNiveauUtilisateur DRU
                 ON DRU.IdPersonnel = P.Id
                AND DRU.IdPlanningRessource = 19526
-            CROSS APPLY (
-                -- Si aucune ligne explicite pour cet employé sur cette ressource : niveau 2 (canView) par défaut
-                SELECT ISNULL(DRU.IdDroitNiveau, 2) AS NiveauEffectif
-            ) DroitCalc
+               AND DRU.IdDroitNiveau IN (2, 3, 24, 25)
             WHERE P.Actif = 1
               AND P.Id <> -1
             GROUP BY
