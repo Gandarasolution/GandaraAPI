@@ -32,6 +32,13 @@ class PlanningEvenementRepository extends ServiceEntityRepository
         parent::__construct($registry, Planningevenement::class);
     }
 
+    private $mappingTypes = [
+        'Chantier' => 2,
+        'Paie' => 238,
+        'Rubrique Perso' => 237,
+    ];
+
+
     private function structuredData(array $data, int $idPlanning): array
     {
         if (isset($data['IdPlanningEvenement'])) {
@@ -534,17 +541,11 @@ class PlanningEvenementRepository extends ServiceEntityRepository
 
     public function getPlanningEtat(string $type)
     {
-        $mappingTypes = [
-            'Chantier' => 2,
-            'Paie' => 238,
-            'Rubrique Perso' => 237,
-        ];
-
 
         $conn = $this->getEntityManager()->getConnection();
         $sql = 'EXEC ps_PlanningEtatSelect @IdTypeDocument = :Type';
         $params = [
-            'Type' => $mappingTypes[$type] ?? null
+            'Type' => $this->mappingTypes[$type] ?? null
         ];
 
 
@@ -600,8 +601,10 @@ class PlanningEvenementRepository extends ServiceEntityRepository
         return $conn->executeQuery($sql, $params)->fetchAssociative();
     }
 
-    public function addPlanningEtat(array $data)
+    public function addPlanningEtat(array $data, string $type)
     {
+
+
         $conn = $this->getEntityManager()->getConnection();
         $sql = 'EXEC ps_PlanningEtatInsertUpdateDelete
                     @LibellePlanningEtat = :LibellePlanningEtat,
@@ -620,7 +623,7 @@ class PlanningEvenementRepository extends ServiceEntityRepository
             'EstVerrouillePlanningEtat' => $data['EstVerrouillePlanningEtat'] ?? null,
             'EstHachurePlanningEtat' => $data['EstHachurePlanningEtat'] ?? null,
             'IdImagePlanningEtat' => $data['IdImagePlanningEtat'] ?? null,
-            'IdTypeDocument' => $data['IdTypeDocument'] ?? null,
+            'IdTypeDocument' => $this->mappingTypes[$type] ?? null,
         ];
 
         return $conn->executeQuery($sql, $params)->fetchAssociative();

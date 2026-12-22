@@ -25,7 +25,7 @@ class PlanningRessourceRepository extends ServiceEntityRepository
     public function getRessource($id): array
     {
         $conn = $this->getEntityManager()->getConnection();
-        $sql = 'EXEC ps_PlanningRessourceSelect @ID = :id';
+        $sql = 'EXEC ps_PlanningRessourceSelect @Id = :id';
         $params = ['id' => $id];
         $data = $conn->executeQuery($sql, $params)->fetchAllAssociative();
 

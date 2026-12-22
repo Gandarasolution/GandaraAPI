@@ -25,7 +25,7 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
 use Symfony\Contracts\Cache\CacheInterface;
 use Symfony\Contracts\Cache\ItemInterface;
 
-#[Route('/demo/event')]
+#[Route('/api/event')]
 #[OA\Tag(name: 'Planning Événements')]
 class PlanningEvenementController extends AbstractController
 {
@@ -611,19 +611,24 @@ class PlanningEvenementController extends AbstractController
     /**
      * @throws Exception
      */
-    #[Route('/etat', name: 'api_evenements_etat_add', methods: ['POST'])]
+    #[Route('/etat/{type}', name: 'api_evenements_etat_add', methods: ['POST'])]
+    #[OA\Parameter(name: 'type', in: 'path', description: 'Type de ressource', schema: new OA\Schema(type: 'string', enum: ['Chantier', 'Paie', 'Rubrique Perso']))]
     #[OA\Response(response: 200, description: 'État ajouté avec succès')]
-    public function addPlanningEtat(Request $request): JsonResponse
+    public function addPlanningEtat(Request $request, string $type): JsonResponse
     {
         $data = $request->toArray();
 
         $this->logger->debug('Appel de la mise à jour de l\'état du planning', ['payload' => $data]);
 
+        if (!in_array($type, ['Chantier', 'Paie', 'Rubrique Perso'])) {
+            return $this->json(['message' => 'Type de ressource invalide.'], 400);
+        }
+
         if ($data === []) {
             return $this->json(['message' => 'Données JSON invalides.'], 400);
         }
 
-        $result = $this->planningEvenementRepository->addPlanningEtat($data);
+        $result = $this->planningEvenementRepository->addPlanningEtat($data, $type);
         return $this->json(['data' => $result]);
 
     }

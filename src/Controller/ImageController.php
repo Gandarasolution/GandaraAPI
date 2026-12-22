@@ -16,7 +16,7 @@ use Nelmio\ApiDocBundle\Annotation\Model;
 use OpenApi\Attributes as OA;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
-#[Route('/demo/images')]
+#[Route('/api/images')]
 #[OA\Tag(name: 'Images')]
 class ImageController extends AbstractController
 {
@@ -25,6 +25,19 @@ class ImageController extends AbstractController
         private LoggerInterface $logger,
         private UrlGeneratorInterface $router
     ){}
+
+    #[Route('/base64', name: 'api_images_base64', methods: ['GET'])]
+    public function getImages(ImageRepository $imageRepository): JsonResponse
+    {
+        $images = $imageRepository->findAllAsBase64();
+
+        return $this->json([
+            'success' => true,
+            'count' => count($images),
+            'images' => $images,
+        ]);
+    }
+
 
     /**
      * @throws Exception
@@ -45,7 +58,7 @@ class ImageController extends AbstractController
 
         $response = new Response($image);
 
-        $response->headers->set('Content-Type', 'image/png');
+        $response->headers->set('Content-Type',  'image/png');
 
         $response->headers->set('Cache-Control', 'private, max-age=86400');
 
@@ -173,5 +186,8 @@ class ImageController extends AbstractController
             'id' => $id
         ], 201);
     }
+
+
+
 
 }

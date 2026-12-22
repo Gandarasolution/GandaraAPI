@@ -22,7 +22,7 @@ use OpenApi\Attributes as OA;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
-#[Route("/demo/ressources")]
+#[Route("/api/ressources")]
 #[OA\Tag(name: 'Ressources')]
 class PlanningRessourceController extends abstractController
 {
