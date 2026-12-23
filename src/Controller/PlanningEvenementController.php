@@ -341,7 +341,7 @@ class PlanningEvenementController extends AbstractController
              $idPlanning,
              'APPOINTMENT_UPDATED',
              $user->getIdPersonnel(),
-             $result['data']
+             $result
          );
 
          return $this->json(['message' => 'Événement mis à jour avec succès', 'data' => $result['data']], 200);

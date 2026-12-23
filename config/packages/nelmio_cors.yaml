@@ -9,7 +9,7 @@ nelmio_cors:
         max_age: 86400
     paths:
         '^/demo/':
-            allow_origin: [ '*' ]
+            allow_origin: ['%env(CORS_ALLOW_ORIGIN)%']
             allow_headers: [ '*' ]
             allow_methods: [ 'POST', 'PUT', 'GET', 'DELETE', 'OPTIONS' ]
             max_age: 86400
