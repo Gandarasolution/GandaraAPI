@@ -19,26 +19,26 @@ security:
             security: false
 
         login:
-            pattern: ^/api/login
+            pattern: ^/demo/login
             stateless: true
             json_login:
-                check_path: /api/login
+                check_path: /demo/login
                 username_path: login
                 password_path: password
                 success_handler: lexik_jwt_authentication.handler.authentication_success
                 failure_handler: lexik_jwt_authentication.handler.authentication_failure
 
         refresh:
-            pattern: ^/api/token/(refresh|invalidate)
+            pattern: ^/demo/token/(refresh|invalidate)
             stateless: true
             refresh_jwt:
-                check_path: /api/token/refresh
+                check_path: /demo/token/refresh
             logout:
-                path: /api/token/invalidate
+                path: /demo/token/invalidate
 
         # Protection de tout le reste de l'API
         main:
-            pattern: ^/api
+            pattern: ^/demo
             stateless: true # IMPORTANT : On ne veut pas de session/cookie
             jwt: ~ # Active la vérification du token JWT sur chaque requête
 
@@ -51,13 +51,13 @@ security:
 
     # Note: Only the *first* matching rule is applied
     access_control:
-        - { path: ^/api/(login|token/refresh|token/invalidate), roles: PUBLIC_ACCESS }
-        - { path: ^/api/images/user/\d+, roles: PUBLIC_ACCESS, methods: [ GET ] }
-        - { path: ^/api/images/\d+, roles: PUBLIC_ACCESS, methods: [ GET ] }
-        - { path: ^/api/images$, roles: PUBLIC_ACCESS, methods: [ GET ] }
-        - { path: ^/api/test,   roles: PUBLIC_ACCESS }
-        - { path: ^/api/doc,    roles: PUBLIC_ACCESS}
-        - { path: ^/api/,        roles: IS_AUTHENTICATED_FULLY }
+        - { path: ^/demo/(login|token/refresh|token/invalidate), roles: PUBLIC_ACCESS }
+        - { path: ^/demo/images/user/\d+, roles: PUBLIC_ACCESS, methods: [ GET ] }
+        - { path: ^/demo/images/\d+, roles: PUBLIC_ACCESS, methods: [ GET ] }
+        - { path: ^/demo/images$, roles: PUBLIC_ACCESS, methods: [ GET ] }
+        - { path: ^/demo/test,   roles: PUBLIC_ACCESS }
+        - { path: ^/demo/doc,    roles: PUBLIC_ACCESS}
+        - { path: ^/demo/,        roles: IS_AUTHENTICATED_FULLY }
 
 when@test:
     security:

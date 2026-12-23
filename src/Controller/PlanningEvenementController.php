@@ -25,7 +25,7 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
 use Symfony\Contracts\Cache\CacheInterface;
 use Symfony\Contracts\Cache\ItemInterface;
 
-#[Route('/api/event')]
+#[Route('/demo/event')]
 #[OA\Tag(name: 'Planning Événements')]
 class PlanningEvenementController extends AbstractController
 {
@@ -724,7 +724,7 @@ class PlanningEvenementController extends AbstractController
 
         $result = $this->planningEvenementRepository->transferEvent($sourceEmployeeId, $targetEmployeeId, $startDate, $endDate, $logger, $user->getIdpersonnel());
 
-        return $this->json(['message' => 'Transfert effectué avec succès', 'data' => $result], 201);
+        return $this->json(['message' => 'Transfert effectué avec succès', 'data' => $result]);
 
     }
 
@@ -782,7 +782,6 @@ class PlanningEvenementController extends AbstractController
      * @throws InvalidArgumentException
      */
     #[Route('/{id}/lock-quick', methods: ['POST'])]
-    #[IsGranted('EVENEMENT_LOCK', subject: 'evenement', message: 'Vous n\'avez pas la permission de lock cet événement.')]
     public function quickLock(Planningevenement $evenement, #[CurrentUser] Session $user, LoggerInterface $logger, Request $request): JsonResponse
     {
         $idPlanning = $request->headers->get('X-Planning-Id');

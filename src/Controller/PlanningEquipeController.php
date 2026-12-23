@@ -20,7 +20,7 @@ use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 use App\Service\EmployeeLockService;
 
-#[Route('/api/equipes')]
+#[Route('/demo/equipes')]
 #[OA\Tag(name: 'Équipes')]
 class PlanningEquipeController extends AbstractController
 {

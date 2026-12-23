@@ -38,4 +38,4 @@ nelmio_api_doc:
                             description: Données retournées par l'opération.
     areas: # to filter documented areas
         path_patterns:
-            - ^/api(?!/doc$) # Accepts routes under /api except /api/doc
+            - ^/demo(?!/doc$) # Accepts routes under /demo except /demo/doc

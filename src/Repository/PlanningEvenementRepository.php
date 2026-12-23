@@ -97,7 +97,7 @@ class PlanningEvenementRepository extends ServiceEntityRepository
 
             $appointments[] = [
                 'IdPlanningEvenement'         => $idRdv,
-                'isLocked'                    => $isLocked || $estVerrouilleEtat,
+                'isLocked'                    => $isLocked,
                 'Type'                        => $typeEvenement,
                 'DebutPlanningEvenement'      => (int)$row['DebutPlanningEvenement'],
                 'FinPlanningEvenement'        => (int)$row['FinPlanningEvenement'],
@@ -110,15 +110,6 @@ class PlanningEvenementRepository extends ServiceEntityRepository
                 'IdPlanningRessource'         => $idRessource,
                 'IdEmploye'                   => (int)$row['IdEmployee'],
                 'PlanningEvenementPriorite'   => (int)($row['PlanningEvenementPriorite'] ?? 0),
-
-                // Nouvelles valeurs liées à PlanningEtat
-                'IdPlanningEtat'              => isset($row['IdPlanningEtat']) ? (int)$row['IdPlanningEtat'] : null,
-                'EstHachurePlanningEtat'      => isset($row['EstHachurePlanningEtat']) && (int)$row['EstHachurePlanningEtat'] === 1,
-                'EstVerrouillePlanningEtat'   => $estVerrouilleEtat,
-                'CouleurBordurePlanningEtat'  => $row['CouleurBordurePlanningEtat'] ?? null,
-                'CouleurFondPlanningEtat'     => $row['CouleurFondPlanningEtat'] ?? null,
-                'CouleurTextePlanningEtat'    => $row['CouleurTextePlanningEtat'] ?? null,
-
 
                 'Etat'                        => [
                     'IdPlanningEtat'              => isset($row['IdPlanningEtat']) ? (int)$row['IdPlanningEtat'] : null,

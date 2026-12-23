@@ -121,7 +121,7 @@ class SecurityRepository extends ServiceEntityRepository
             FROM v_Personnel P
             INNER JOIN PlanningRessourceListeDroitNiveauUtilisateur DRU
                 ON DRU.IdPersonnel = P.Id
-               AND DRU.IdPlanningRessource = 19526
+               AND DRU.IdPlanningRessource = :idPlanningRessource
                AND DRU.IdDroitNiveau IN (2, 3, 24, 25)
             WHERE P.Actif = 1
               AND P.Id <> -1
@@ -131,7 +131,7 @@ class SecurityRepository extends ServiceEntityRepository
                 P.PrenomPersonnel;
         ';
 
-        $employeeData = $conn->fetchAllAssociative($sqlEmployeeDroit);
+        $employeeData = $conn->fetchAllAssociative($sqlEmployeeDroit, ['idPlanningRessource' => $id]);
 
 
         $employeesPermission= [];

@@ -61,7 +61,12 @@ class RedisRefreshTokenManager implements RefreshTokenManagerInterface
         $deleted = $this->redisRefreshTokenPool->deleteItem('rt_' . $refreshToken->getRefreshToken());
 
         if ($refreshToken->getUsername()) {
-            $this->redisRefreshTokenPool->deleteItem('rt_user_' . md5($refreshToken->getUsername()));
+            $userKey = 'rt_user_' . md5($refreshToken->getUsername());
+            $userItem = $this->redisRefreshTokenPool->getItem($userKey);
+
+            if ($userItem->isHit() && $userItem->get() === $refreshToken->getRefreshToken()) {
+                $this->redisRefreshTokenPool->deleteItem($userKey);
+            }
         }
 
         return $deleted ? 1 : 0;

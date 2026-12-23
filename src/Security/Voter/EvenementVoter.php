@@ -18,7 +18,6 @@ class EvenementVoter extends Voter
     public const DELETE = 'DELETE_EVENEMENT';
     public const REPEAT = 'REPEAT_EVENEMENT';
     public const MASS_DELETE = 'MASS_DELETE_EVENEMENT';
-    public const LOCK = 'EVENEMENT_LOCK';
 
     public function __construct(
         private readonly PlanningPermissionHelper $permissionHelper,
@@ -35,9 +34,6 @@ class EvenementVoter extends Voter
             return is_array($subject);
         }
 
-        if ($attribute === self::LOCK) {
-            return $subject instanceof Planningevenement || is_numeric($subject);
-        }
 
         return in_array($attribute, [self::UPDATE, self::DELETE], true)
             && $subject instanceof Planningevenement;

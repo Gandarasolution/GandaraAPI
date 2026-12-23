@@ -15,7 +15,7 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 
 
-#[Route('/api/parametres')]
+#[Route('/demo/parametres')]
 #[OA\Tag(name: 'Parametres')]
 class PlanningParametre extends AbstractController
 {

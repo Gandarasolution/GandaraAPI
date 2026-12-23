@@ -24,7 +24,7 @@ use OpenApi\Attributes as OA;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Contracts\Cache\CacheInterface;
 
-#[Route('/api/employees')]
+#[Route('/demo/employees')]
 #[OA\Tag(name: 'Employés')]
 class EmployeeController extends AbstractController
 {
