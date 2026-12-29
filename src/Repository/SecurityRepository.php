@@ -14,67 +14,9 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 class SecurityRepository extends ServiceEntityRepository
 {
 
-    public function __construct(ManagerRegistry $registry, private UrlGeneratorInterface $router, private LoggerInterface $logger)
+    public function __construct(ManagerRegistry $registry,private LoggerInterface $logger)
     {
         parent::__construct($registry, Session::class);
-    }
-
-    /**
-     * @throws Exception
-     */
-    public function me(Session $user): array
-    {
-        $conn = $this->getEntityManager()->getConnection();
-
-        $sqlEmploye = 'EXEC ps_PlanningSessionInfoSelect @Id = :id';
-        $employeInfos = $conn->fetchAssociative($sqlEmploye, ['id' => $user->getIdpersonnel()]);
-
-        $sqlDroit = 'EXEC ps_PlanningDroitSelect @IdPersonnel = :id';
-        $planningDroit = $conn->fetchAllAssociative($sqlDroit, ['id' => $user->getIdpersonnel()]);
-
-        $droits = [];
-        foreach ($planningDroit as $droit) {
-            $droits[] = [
-                'idDroit' => $droit['IdDroit'],
-                'idDroitNiveau' => $droit['IdDroitNiveau'],
-            ];
-        }
-
-        $userId = $user->getIdpersonnel();
-
-        if ($userId === -1) {
-            $sql = 'SELECT IdPlanning, NomPlanning, IdPlanningImage FROM Planning';
-            $planningAffectation = $conn->fetchAllAssociative($sql);
-        } else {
-            $sql = 'SELECT P.IdPlanning, P.NomPlanning, P.IdPlanningImage
-            FROM Planning P
-            INNER JOIN PlanningAffectation PA ON P.IdPlanning = PA.IdPlanning
-            WHERE PA.IdPersonnel = :id';
-            $planningAffectation = $conn->fetchAllAssociative($sql, [
-                'id' => $userId,
-            ]);
-        }
-
-        $baseImageUrl = $this->router->generate('api_serve_image_file_user', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_URL);
-        $baseImageUrl = str_replace('999999', '', $baseImageUrl);
-
-        return [
-            'user' => [
-                'IdPersonnel' => $user->getIdpersonnel(),
-                'Nom'         => $employeInfos ? $employeInfos['NomEmploye'] : null,
-                'Prenom'      => $employeInfos ? $employeInfos['PrenomEmployee'] : null,
-                'Image'       => $employeInfos['Trombinoscope'] === 1 ? $baseImageUrl . $user->getIdpersonnel() : null,
-            ],
-            'droits' => $droits,
-            'planning'    => array_map(function($row) {
-                return [
-                    'IdPlanning'  => $row['IdPlanning'],
-                    'NomPlanning' => $row['NomPlanning'],
-                    'IdPlanningImage' => $row['IdPlanningImage']
-                ];
-            }, $planningAffectation),
-        ];
-
     }
 
 

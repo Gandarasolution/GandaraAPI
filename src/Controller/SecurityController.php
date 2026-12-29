@@ -4,6 +4,7 @@ namespace App\Controller;
 
 use App\Entity\Session;
 use App\Repository\SecurityRepository;
+use App\Service\UserAuthPayloadService;
 use Doctrine\DBAL\Exception;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Log\LoggerInterface;
@@ -69,30 +70,13 @@ class SecurityController extends AbstractController
     #[OA\Response(response: 200, description: 'Informations de l\'utilisateur connecté')]
     #[OA\Response(response: 401, description: 'Utilisateur non authentifié')]
     #[OA\Response(response: 500, description: 'Erreur interne lors de la récupération du profil')]
-    public function me(#[CurrentUser] ?Session $user, LoggerInterface $logger): JsonResponse
-    {
+    public function me(#[CurrentUser] ?Session $user,UserAuthPayloadService $payloadService ): JsonResponse {
         if (!$user) {
             return $this->json(['message' => 'Non authentifié'], 401);
         }
 
-        $result = $this->repository->me($user, $logger);
-
-
-        $mercureToken = $this->mercureTokenFactory->create([
-            'https://gandara.com/planning/update', // Topic public
-            sprintf('https://gandara.com/user/%s', $user->getUserIdentifier()) // Topic privé exclusif à cet utilisateur
-        ]);
-
-        $cookie = Cookie::create('mercureAuthorization')
-            ->withValue($mercureToken)
-            ->withHttpOnly(true)
-            ->withSecure(true)
-            ->withSameSite(Cookie::SAMESITE_NONE)
-            ->withPath('/');
-
-
-        $response = new JsonResponse(json_encode($result), 200, [], true);
-        $response->headers->setCookie($cookie);
+        $response = $this->json($payloadService->buildPayload($user));
+        $response->headers->setCookie($payloadService->createMercureCookie($user));
 
         return $response;
     }
