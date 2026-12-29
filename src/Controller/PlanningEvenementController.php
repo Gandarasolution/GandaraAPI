@@ -7,6 +7,7 @@ use App\Repository\PlanningEvenementRepository;
 use App\Repository\PlanningRessourceRepository;
 use App\Repository\SecurityRepository;
 use App\Security\Voter\EmployeeVoter;
+use App\Service\EvenementLockService;
 use App\Service\MercureNotificationService;
 use App\Entity\Session;
 use App\Service\PlanningPermissionHelper;
@@ -22,8 +23,6 @@ use Nelmio\ApiDocBundle\Annotation\Model;
 use OpenApi\Attributes as OA;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
-use Symfony\Contracts\Cache\CacheInterface;
-use Symfony\Contracts\Cache\ItemInterface;
 
 #[Route('/demo/event')]
 #[OA\Tag(name: 'Planning Événements')]
@@ -35,9 +34,9 @@ class PlanningEvenementController extends AbstractController
         private readonly PlanningEvenementRepository         $planningEvenementRepository,
         private readonly PlanningRessourceRepository         $planningRessourceRepository,
         private readonly SecurityRepository                   $securityRepository,
-        private readonly CacheInterface                      $cache,
         private readonly LoggerInterface                     $logger,
-        private readonly PlanningPermissionHelper            $permissionHelper
+        private readonly PlanningPermissionHelper            $permissionHelper,
+        private readonly EvenementLockService                $eventLockService,
     ){}
 
     /**
@@ -138,21 +137,10 @@ class PlanningEvenementController extends AbstractController
             return $this->json(['error' => 1, 'message' => 'Id de la vue du planning manquante'], 400);
         }
 
-        $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
         $idUser = $user->getIdpersonnel();
 
 
-        $lockOwnerId = $this->cache->get($cacheKey, function (ItemInterface $item) use ($idUser) {
-            // Si la clé n'existait pas (RDV libre), ce bloc s'exécute.
-            // On fixe la durée de vie du verrou (ex: 2 minutes)
-            $item->expiresAfter(120);
-
-            // On retourne l'ID de l'utilisateur actuel.
-            // C'est cette valeur qui sera sauvegardée dans Redis !
-            return $idUser;
-        });
-
-        if ($lockOwnerId !== $idUser) {
+        if (!$this->eventLockService->acquireLock($idPlanning, $id, $idUser)) {
             return $this->json([
                 'isLocked' => true,
                 'message' => 'Ce rendez-vous est actuellement en cours d\'édition.'
@@ -298,21 +286,14 @@ class PlanningEvenementController extends AbstractController
          if (!$idPlanning) {
              return $this->json(['message' => 'Id du planning manquant'], 400);
          }
-         $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
 
          $idUser = $user->getIdpersonnel();
 
-         $cacheItem = $this->cache->getItem($cacheKey);
-
-         if ($cacheItem->isHit()) {
-             $ownerId = $cacheItem->get();
-
-             if($ownerId !== $idUser) {
-                 return $this->json([
-                     'isLocked' => true,
-                     'message' => 'Ce rendez-vous est actuellement en cours d\'édition.'
-                 ], 409);
-             }
+         if ($this->eventLockService->isLockedByOther($idPlanning, $id, $idUser)) {
+             return $this->json([
+                 'isLocked' => true,
+                 'message' => 'Ce rendez-vous est actuellement en cours d\'édition.'
+             ], 409);
          }
 
 
@@ -330,10 +311,7 @@ class PlanningEvenementController extends AbstractController
 
          $logger->debug('Résultat de la mise à jour de l\'événement', ['result' => $result]);
 
-         $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
-
-         // La fonction delete() supprime instantanément la clé de Redis
-         $this->cache->delete($cacheKey);
+         $this->eventLockService->forceRelease($idPlanning, $id);
 
          $result['data']['isLocked'] = false;
 
@@ -512,9 +490,7 @@ class PlanningEvenementController extends AbstractController
         $logger->debug('Résultat de la mise à jour de la ressource via PS', ['result' => $ressourceResult]);
         $returnData['ressources'] = $ressourceResult;
 
-        $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
-        // La fonction delete() supprime instantanément la clé de Redis
-        $this->cache->delete($cacheKey);
+        $this->eventLockService->forceRelease($idPlanning, $id);
 
         $this->notifier->notifyPlanningChange(
             $idPlanning,
@@ -569,8 +545,7 @@ class PlanningEvenementController extends AbstractController
 
         $result = $this->planningEvenementRepository->divideEvent($id, $data, $logger, $user->getIdpersonnel());
 
-        $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
-        $this->cache->delete($cacheKey);
+        $this->eventLockService->forceRelease($idPlanning, $id);
 
         $this->notifier->notifyPlanningChange(
             $idPlanning,
@@ -677,8 +652,7 @@ class PlanningEvenementController extends AbstractController
 
         $result = $this->planningEvenementRepository->repeatEvent($data, $idPlanning, $user->getIdpersonnel());
 
-        $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
-        $this->cache->delete($cacheKey);
+        $this->eventLockService->forceRelease($idPlanning, $id);
 
         $this->notifier->notifyPlanningChange(
             $idPlanning,
@@ -742,26 +716,12 @@ class PlanningEvenementController extends AbstractController
             return $this->json(['message' => 'Id du planning manquant'], 400);
         }
 
-        $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
-
-        $cacheItem = $this->cache->getItem($cacheKey);
-
-        if ($cacheItem->isHit()) {
-            // Le RDV est dans le cache Redis !
-            $ownerId = $cacheItem->get();
-
-            // (Si ownerId === currentUserId, c'est mon verrou, donc ce n'est pas locked pour moi)
-            if ($ownerId !== $user->getIdPersonnel()) {
-                return $this->json([
-                    'isLocked' => true,
-                    'message' => 'Ce rendez-vous est actuellement en cours d\'édition par un autre utilisateur.'
-                ], 409);
-            }
+        if (!$this->eventLockService->releaseLock($idPlanning, $id, $user->getIdPersonnel())) {
+            return $this->json([
+                'isLocked' => true,
+                'message' => 'Ce rendez-vous est actuellement en cours d\'édition par un autre utilisateur.'
+            ], 409);
         }
-
-
-        // La fonction delete() supprime instantanément la clé de Redis
-        $this->cache->delete($cacheKey);
 
         $this->notifier->notifyPlanningChange(
             $idPlanning,
@@ -792,18 +752,9 @@ class PlanningEvenementController extends AbstractController
 
         $id = $evenement->getIdplanningevenement();
 
-        $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
         $currentUserId = $user->getIdPersonnel();
 
-
-        $ownerId = $this->cache->get($cacheKey, function (ItemInterface $item) use ($currentUserId) {
-            // Largement suffisant pour un Drag & Drop. S'il abandonne, ça se libère très vite.
-            $item->expiresAfter(20);
-            return $currentUserId;
-        });
-
-
-        if ($ownerId !== $currentUserId) {
+        if (!$this->eventLockService->acquireLock($idPlanning, $id, $currentUserId, 20)) {
             return $this->json(['message' => 'Ce rendez-vous est actuellement en cours d\'édition.'], 409);
         }
 

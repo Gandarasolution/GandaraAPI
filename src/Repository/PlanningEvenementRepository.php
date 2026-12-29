@@ -4,17 +4,18 @@ namespace App\Repository;
 
 use App\Entity\Planningevenement;
 use App\Entity\Session;
+use App\Service\EvenementLockService;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\Exception;
 use Doctrine\Persistence\ManagerRegistry;
 use Monolog\Logger;
+use Psr\Cache\InvalidArgumentException;
 use Psr\Log\LoggerInterface;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
-use Symfony\Contracts\Cache\CacheInterface;
 
 /**
  * @extends ServiceEntityRepository<Planningevenement>
@@ -23,9 +24,9 @@ class PlanningEvenementRepository extends ServiceEntityRepository
 {
     public function __construct(
         ManagerRegistry $registry,
-        private CacheInterface $cache,
-        private Security $security,
-        private UrlGeneratorInterface $router,
+        private EvenementLockService     $eventLockService,
+        private Security                 $security,
+        private UrlGeneratorInterface    $router,
         private readonly LoggerInterface $logger
     )
     {
@@ -39,6 +40,9 @@ class PlanningEvenementRepository extends ServiceEntityRepository
     ];
 
 
+    /**
+     * @throws InvalidArgumentException
+     */
     private function structuredData(array $data, int $idPlanning): array
     {
         if (isset($data['IdPlanningEvenement'])) {
@@ -49,33 +53,22 @@ class PlanningEvenementRepository extends ServiceEntityRepository
         $ressources = [];
 
         $currentUser = $this->security->getUser();
-        $currentUserId = (int)$currentUser?->getUserIdentifier();
+        $currentUserId = (int) $currentUser?->getUserIdentifier();
 
         $this->logger->debug('Current user ID: ' . $currentUserId);
 
-        $cacheKeys = [];
-        foreach ($data as $row) {
-            $cacheKeys[] = 'edit_rdv_' . $idPlanning . '_' . (int)$row['IdPlanningEvenement'];
-        }
-
-        $cacheItems = $this->cache->getItems($cacheKeys);
-
-        $locks = [];
-        foreach ($cacheItems as $cacheItem) {
-            if ($cacheItem->isHit()) {
-                $locks[$cacheItem->getKey()] = $cacheItem->get();
-            }
-        }
+        // Récupération des verrous isolés par client en 1 seule requête Redis (MGET)
+        $eventIds = array_map(fn($row) => (int) $row['IdPlanningEvenement'], $data);
+        $locks = $this->eventLockService->getLockedEventIds($idPlanning, $eventIds);
 
         $this->logger->debug('Locks retrieved from cache: ' . json_encode($locks));
 
         $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
-        //$baseImageUrl = 'http://localhost:8000' . $baseImageUrl;
         $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
         foreach ($data as $row) {
-            $idRdv = (int)$row['IdPlanningEvenement'];
-            $isLocked = false;
+            $idRdv = (int) $row['IdPlanningEvenement'];
+            $isLocked = isset($locks[$idRdv]) && $locks[$idRdv] !== $currentUserId;
             $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $idRdv;
 
             if (isset($locks[$cacheKey]) && $locks[$cacheKey] !== $currentUserId) {

@@ -33,3 +33,19 @@ services:
 
     Gesdinet\JWTRefreshTokenBundle\Model\RefreshTokenManagerInterface:
         alias: App\Security\RedisRefreshTokenManager
+
+    App\EventSubscriber\DatabaseSwitchSubscriber:
+        arguments:
+            $clientsConfig:
+                'palissot.planning.gandarasolution.fr':
+                    client: 'palissot'
+                    url: '%env(resolve:DATABASE_URL_PALLISSOT)%'
+                'gandara-scheduler.vercel.app':
+                    client: 'gandara_scheduler'
+                    url: '%env(resolve:DATABASE_URL_GANDARA_DEV)%'
+                'localhost':
+                    client: 'gandara_scheduler'
+                    url: '%env(resolve:DATABASE_URL_GANDARA_DEV)%'
+                '127.0.0.1':
+                    client: 'gandara_scheduler'
+                    url: '%env(resolve:DATABASE_URL_PALLISSOT)%'
