@@ -26,7 +26,7 @@ use OpenApi\Attributes as OA;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
-#[Route('/demo/planning')]
+#[Route('/api/planning')]
 #[OA\Tag(name: 'Configurations/Vues')]
 class PlanningVueController extends AbstractController
 {

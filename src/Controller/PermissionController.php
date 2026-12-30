@@ -15,7 +15,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
-#[Route('/demo/permissions')]
+#[Route('/api/permissions')]
 #[OA\Tag(name: 'Permissions')]
 class PermissionController extends AbstractController
 {

@@ -22,7 +22,7 @@ use Nelmio\ApiDocBundle\Annotation\Model;
 use OpenApi\Attributes as OA;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 
-#[Route('/demo/employees')]
+#[Route('/api/employees')]
 #[OA\Tag(name: 'Employés')]
 class EmployeeController extends AbstractController
 {

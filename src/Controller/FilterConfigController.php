@@ -14,7 +14,7 @@ use Symfony\Component\Security\Http\Attribute\CurrentUser;
 
 
 
-#[Route("/demo/filters-options")]
+#[Route("/api/filters-options")]
 #[OA\Tag(name: 'Filtres dynamiques')]
 class FilterConfigController extends AbstractController
 {

@@ -15,7 +15,7 @@ use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 
-#[Route('/demo/planning/day-type')]
+#[Route('/api/planning/day-type')]
 #[OA\Tag(name: 'Types de jour')]
 class PlanningTypesJourController extends AbstractController
 {
