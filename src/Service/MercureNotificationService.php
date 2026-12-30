@@ -123,7 +123,11 @@ class MercureNotificationService
     private function publish(string $topic, array $payloadData): void
     {
         $payload = json_encode($payloadData);
-        $update = new Update($topic, $payload);
+        $update = new Update(
+            $topic,
+            $payload,
+            true
+        );
 
         try {
             $this->hub->publish($update);
