@@ -13,7 +13,11 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 class EquipeRepository extends ServiceEntityRepository
 {
-    public function __construct(ManagerRegistry $registry, private UrlGeneratorInterface $router, private readonly Connection $conn, private readonly LoggerInterface $logger)
+    public function __construct(
+                         ManagerRegistry $registry,
+        private          UrlGeneratorInterface $router,
+        private readonly Connection $conn,
+        private readonly LoggerInterface $logger)
     {
         parent::__construct($registry, Equipe::class);
     }

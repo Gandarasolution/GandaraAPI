@@ -10,6 +10,8 @@ use Doctrine\Persistence\ManagerRegistry;
 use Doctrine\DBAL\Exception;
 use PDO;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Component\Finder\Finder;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
@@ -17,7 +19,11 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 class ImageRepository extends ServiceEntityRepository
 {
 
-    public function __construct(ManagerRegistry $registry, private UrlGeneratorInterface $router, private LoggerInterface $logger)
+    public function __construct(ManagerRegistry $registry,
+        private UrlGeneratorInterface $router,
+        private LoggerInterface $logger,
+        #[Autowire('%kernel.project_dir%/image')]
+        private string $imagesDirectory)
     {
         parent::__construct($registry, Image::class);
     }
@@ -56,8 +62,8 @@ class ImageRepository extends ServiceEntityRepository
         $conn = $this->getEntityManager()->getConnection();
         $images = $conn->fetchAllAssociative($sql, $parameters);
 
-        //$baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_URL);
-        $baseImageUrl = 'https://gandara-scheduler.vercel.app/demo/images/999999';        $baseImageUrl = str_replace('999999', '', $baseImageUrl);
+        $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
         $struredData = array_map(function ($row) use ($baseImageUrl) {
             return [
@@ -119,25 +125,74 @@ class ImageRepository extends ServiceEntityRepository
     /**
      * Appelle la procédure stockée pour insérer l'image
      * @throws Exception
-     */ public function insertImageProcedure(string $pngBinaryData, ?string $libelleImage = null): int
-{
-    $conn = $this->getEntityManager()->getConnection();
+     */
+    public function insertImageProcedure(string $pngBinaryData, ?string $libelleImage = null): int
+    {
+        $conn = $this->getEntityManager()->getConnection();
 
-    $sql = 'EXEC ps_PlanningImageInsertUpdateDelete @DataB64 = :imageData, @LibelleImage = :libelleImage';
-
-
-
-    $id = $conn->executeQuery($sql, ['imageData' => $pngBinaryData, 'libelleImage' => $libelleImage])->fetchOne();
+        $sql = 'EXEC ps_PlanningImageInsertUpdateDelete @DataB64 = :imageData, @LibelleImage = :libelleImage';
 
 
-    $this->logger->debug(sprintf('Image insérée avec l\'ID : %s', $id));
 
-    if (!$id) {
-        throw new \RuntimeException('Erreur lors de l\'insertion de l\'image.');
+        $id = $conn->executeQuery($sql, ['imageData' => $pngBinaryData, 'libelleImage' => $libelleImage])->fetchOne();
+
+
+        $this->logger->debug(sprintf('Image insérée avec l\'ID : %s', $id));
+
+        if (!$id) {
+            throw new \RuntimeException('Erreur lors de l\'insertion de l\'image.');
+        }
+
+        return $id;
+
     }
 
-    return $id;
 
-}
+    public function findAllAsBase64(): array
+    {
+        if (!is_dir($this->imagesDirectory)) {
+            return [];
+        }
+
+        $finder = new Finder();
+        $finder->files()
+            ->in($this->imagesDirectory)
+            ->depth('== 0')
+            ->name('/\.(jpe?g|png|gif|webp|svg)$/i')
+            ->sortByName();
+
+        $images = [];
+
+
+
+        $conn = $this->getEntityManager()->getConnection();
+        $conn->transactional(function ($conn) use ($finder) {
+            foreach ($finder as $file) {
+                $realPath = $file->getRealPath();
+                $content = file_get_contents($realPath);
+
+                if ($content === false) {
+                    continue;
+                }
+
+                $mimeType = mime_content_type($realPath) ?: 'image/png';
+                $base64 = base64_encode($content);
+                $sql = 'INSERT INTO dbo.PlanningImageGandara
+                        (DataPlanningImage
+                        ,LibellePlanningImage
+                        )
+                        VALUES
+                        (CAST(:data64 AS xml).value(\'xs:base64Binary(.)\',\'varbinary(max)\'), :libelleImage)';
+
+                $conn->executeStatement($sql, [
+                    'data64' => $base64,
+                    'libelleImage' => $file->getFilename(),
+                ]);
+            }
+        });
+        return $images;
+    }
+
+
 }
 

@@ -25,22 +25,36 @@ class PlanningRessourceRepository extends ServiceEntityRepository
     public function getRessource($id): array
     {
         $conn = $this->getEntityManager()->getConnection();
-        $sql = 'EXEC ps_PlanningRessourceSelect @ID = :id';
+        $sql = 'EXEC ps_PlanningRessourceSelect @Id = :id';
         $params = ['id' => $id];
         $data = $conn->executeQuery($sql, $params)->fetchAllAssociative();
 
         $structuredData = [];
+
+        $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        //$baseImageUrl = 'http://localhost:8000' . $baseImageUrl;
+        $baseImageUrl = str_replace('999999', '', $baseImageUrl);
+
         foreach($data as $row) {
+            $image = null;
+            if (!empty($row['IdPlanningImage'])) {
+                $image = [
+                    'image' => $baseImageUrl . $row['IdPlanningImage'],
+                    'id' => $row['IdPlanningImage']
+                ];
+            }
+
             $structuredData[] = [
-                'IdPlanningRessource' => $row['IdPlanningRessource'],
-                'LibellePlanningRessource' => $row['LibellePlanningRessource'],
-                'Type' => $row['Type'],
-                'IdImage' => $row['IdImage'],
-                'Actif' => (int)$row['Actif'] === 1,
-                'CouleurFondPlanningRessource' => $row['CouleurFondPlanningRessource'],
+                'IdPlanningRessource'             => $row['IdPlanningRessource'],
+                'LibellePlanningRessource'        => $row['LibellePlanningRessource'],
+                'Type'                            => $row['Type'],
+                'Image'                           => $image,
+                'Actif'                           => (int)$row['Actif'] === 1,
+                'CouleurFondPlanningRessource'    => $row['CouleurFondPlanningRessource'],
                 'CouleurBordurePlanningRessource' => $row['CouleurBordurePlanningRessource'],
-                'CouleurTextePlanningRessource' => $row['CouleurTextePlanningRessource'],
-                'CodePlanningRessource' => $row['CodePlanningRessource']
+                'CouleurTextePlanningRessource'   => $row['CouleurTextePlanningRessource'],
+                'CodePlanningRessource'           => $row['CodePlanningRessource'],
+                'EstPlanifiablePlanningRessource' => (int)$row['EstPlanifiablePlanningRessource'] === 1
             ];
         }
 
@@ -105,7 +119,8 @@ class PlanningRessourceRepository extends ServiceEntityRepository
                 @CodePlanningRessource = :CodePlanningRessource,
                 @Actif = :Actif,
                 @LibellePlanningRessource = :LibellePlanningRessource,
-                @IdUser = :IdUser
+                @IdUser = :IdUser,
+                @EstPlanifiablePlanningRessource = :EstPlanifiablePlanningRessource
         ';
         $params = [
             'Id' => $id,
@@ -116,20 +131,13 @@ class PlanningRessourceRepository extends ServiceEntityRepository
             'CodePlanningRessource' => $data['CodePlanningRessource'] ?? null,
             'Actif' => (int)($data['Actif'] ?? 1),
             'LibellePlanningRessource' => $data['LibellePlanningRessource'] ?? null,
-            'IdUser' => $idUser
+            'IdUser' => $idUser,
+            'EstPlanifiablePlanningRessource' => (int)($data['EstPlanifiablePlanningRessource'] ?? 1)
         ];
 
-        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+        $row = $conn->executeQuery($sql, $params)->fetchAssociative();
 
-        $logger->debug('Résultat de la mise à jour de la ressource', ['result' => $result]);
-
-        if (empty($result)) {
-            throw new \RuntimeException("La procédure stockée n'a retourné aucun résultat pour la ressource $id.");
-        }
-
-        $row = $result[0];
-        $lignesModifiees = $row['LignesModifiees'];
-        unset($row['LignesModifiees']);
+        $logger->debug('Résultat de la mise à jour de la ressource', ['result' => $row]);
 
 
         $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
@@ -146,10 +154,7 @@ class PlanningRessourceRepository extends ServiceEntityRepository
         $row['Image'] = $image;
 
 
-        return [
-            'LignesModifiees' => $lignesModifiees,
-            'data'            => $row
-        ];
+        return $row;
 
     }
 
@@ -210,7 +215,7 @@ class PlanningRessourceRepository extends ServiceEntityRepository
                 'CouleurFondPlanningRessource' => $row['CouleurFondPlanningRessource'] ?? null,
                 'CouleurBordurePlanningRessource' => $row['CouleurBordurePlanningRessource'] ?? null,
                 'CouleurTextePlanningRessource' => $row['CouleurTextePlanningRessource'] ?? null,
-                'Type' => 'Projet',
+                'Type' => 'Chantier',
                 'CodePlanningRessource' => $row['Code'] ?? null,
                 'Pole' => $row['DesignationPoleActivite'] ?? null,
                 'ChargeAffaire' => $row['ChargeAffaire'] ?? null,
@@ -230,6 +235,9 @@ class PlanningRessourceRepository extends ServiceEntityRepository
                 'RPF' => $row['RPF'] ?? null,
                 'AP' => $row['AP'] ?? null,
                 'SP' => $row['SP'] ?? null,
+                'droits' => [
+                    'canView' => true
+                ]
             ];
         }
 
@@ -285,6 +293,9 @@ class PlanningRessourceRepository extends ServiceEntityRepository
                 'CodePlanningRessource' => $row['CodePlanningRessource'],
                 'Category' => $row['Category'],
                 'Verrou' => (int)$row['Verrou'] === 1,
+                'droits' => [
+                    'canView' => true
+                ]
             ];
         }
 
@@ -338,7 +349,10 @@ class PlanningRessourceRepository extends ServiceEntityRepository
                 'Actif' => (int)$row['Actif'] === 1,
                 'CodePlanningRessource' => $row['CodePlanningRessource'],
                 'Verrou' => (int)$row['Verrou'] === 1,
-                'Type' => 'Rubrique Perso'
+                'Type' => 'Rubrique Perso',
+                'droits' => [
+                    'canView' => true
+                ]
             ];
         }
 

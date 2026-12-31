@@ -7,6 +7,7 @@ use App\Repository\PlanningEvenementRepository;
 use App\Repository\PlanningRessourceRepository;
 use App\Repository\SecurityRepository;
 use App\Security\Voter\EmployeeVoter;
+use App\Service\EvenementLockService;
 use App\Service\MercureNotificationService;
 use App\Entity\Session;
 use App\Service\PlanningPermissionHelper;
@@ -16,17 +17,14 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
-use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\Routing\Attribute\Route;
 use Nelmio\ApiDocBundle\Annotation\Model;
 use OpenApi\Attributes as OA;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
-use Symfony\Contracts\Cache\CacheInterface;
-use Symfony\Contracts\Cache\ItemInterface;
 
-#[Route('/demo/event')]
+#[Route('/api/event')]
 #[OA\Tag(name: 'Planning Événements')]
 class PlanningEvenementController extends AbstractController
 {
@@ -36,16 +34,48 @@ class PlanningEvenementController extends AbstractController
         private readonly PlanningEvenementRepository         $planningEvenementRepository,
         private readonly PlanningRessourceRepository         $planningRessourceRepository,
         private readonly SecurityRepository                   $securityRepository,
-        private readonly CacheInterface                      $cache,
         private readonly LoggerInterface                     $logger,
-        private readonly PlanningPermissionHelper            $permissionHelper
+        private readonly PlanningPermissionHelper            $permissionHelper,
+        private readonly EvenementLockService                $eventLockService,
     ){}
+
+    /**
+     * @throws Exception
+     */
+    #[Route('/etat/{type}', name: 'api_evenements_etat', methods: ['GET'])]
+    #[OA\Parameter(name: 'type', in: 'path', description: 'Type de ressource', schema: new OA\Schema(type: 'string', enum: ['Chantier', 'Paie', 'Rubrique Perso']))]
+    #[OA\Response(response: 200, description: 'Liste des états d\'un type de ressource')]
+    public function getPlanningEtat(string $type, Request $request): JsonResponse
+    {
+
+        $result = $this->planningEvenementRepository->getPlanningEtat($type);
+        return $this->json(['data' => $result]);
+
+    }
+
+
+
+    #[Route('/etat/{id}/delete-impact', name: 'api_evenements_etat_delete_impact', methods: ['GET'], requirements: ['id' => '\d+'])]
+    #[OA\Parameter(name: 'id', in: 'path', description: 'Id de l\'état')]
+    #[OA\Response(response: 200, description: 'Liste des états d\'un type de ressource')]
+    public function getPlanningEtatDeleteImpact(int $id, Request $request): JsonResponse
+    {
+
+        $nombreEvenements = $this->planningEvenementRepository->checkPlanningEtat($id);
+
+        if ($nombreEvenements > 0) {
+            return $this->json(['message' => 'Impossible de supprimer cet état car il est utilisé par ' . $nombreEvenements . ' événement(s).'], 409);
+        }
+
+        return $this->json(['message' => 'Aucun événement n\'utilise cet état, suppression possible.'], 200);
+
+    }
 
 
     /**
      * @throws Exception
      */
-    #[Route('/{dateStart}/{dateEnd}', name: 'api_evenements_index', methods: ['GET'])]
+    #[Route('/{dateStart}/{dateEnd}', name: 'api_evenements_index', requirements: ['dateStart' => '\d{4}-\d{2}-\d{2}', 'dateEnd'   => '\d{4}-\d{2}-\d{2}'], methods: ['GET'])]
     #[OA\Parameter(name: 'dateStart', in: 'path', description: 'Date de début (ex: 2024-01-01)', schema: new OA\Schema(type: 'string', format: 'date'))]
     #[OA\Parameter(name: 'dateEnd', in: 'path', description: 'Date de fin (ex: 2024-12-31)', schema: new OA\Schema(type: 'string', format: 'date'))]
     #[OA\Parameter(name: 'idEmployee', in: 'query', description: 'Id de l\'employée', schema: new OA\Schema(type: 'integer'))]
@@ -107,21 +137,10 @@ class PlanningEvenementController extends AbstractController
             return $this->json(['error' => 1, 'message' => 'Id de la vue du planning manquante'], 400);
         }
 
-        $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
         $idUser = $user->getIdpersonnel();
 
 
-        $lockOwnerId = $this->cache->get($cacheKey, function (ItemInterface $item) use ($idUser) {
-            // Si la clé n'existait pas (RDV libre), ce bloc s'exécute.
-            // On fixe la durée de vie du verrou (ex: 2 minutes)
-            $item->expiresAfter(120);
-
-            // On retourne l'ID de l'utilisateur actuel.
-            // C'est cette valeur qui sera sauvegardée dans Redis !
-            return $idUser;
-        });
-
-        if ($lockOwnerId !== $idUser) {
+        if (!$this->eventLockService->acquireLock($idPlanning, $id, $idUser)) {
             return $this->json([
                 'isLocked' => true,
                 'message' => 'Ce rendez-vous est actuellement en cours d\'édition.'
@@ -135,7 +154,7 @@ class PlanningEvenementController extends AbstractController
             ['IdPlanningEvenement' => $id]
         );
 
-        $result = $this->planningEvenementRepository->findEventById($id, $logger, $idPlanning, $idPlanningVue);
+        $result = $this->planningEvenementRepository->findEventById($id, $logger, $idPlanning, $idPlanningVue, $user->getIdpersonnel());
 
         if (!$result) {
             $this->notifier->notifyPlanningChange(
@@ -267,21 +286,14 @@ class PlanningEvenementController extends AbstractController
          if (!$idPlanning) {
              return $this->json(['message' => 'Id du planning manquant'], 400);
          }
-         $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
 
          $idUser = $user->getIdpersonnel();
 
-         $cacheItem = $this->cache->getItem($cacheKey);
-
-         if ($cacheItem->isHit()) {
-             $ownerId = $cacheItem->get();
-
-             if($ownerId !== $idUser) {
-                 return $this->json([
-                     'isLocked' => true,
-                     'message' => 'Ce rendez-vous est actuellement en cours d\'édition.'
-                 ], 409);
-             }
+         if ($this->eventLockService->isLockedByOther($idPlanning, $id, $idUser)) {
+             return $this->json([
+                 'isLocked' => true,
+                 'message' => 'Ce rendez-vous est actuellement en cours d\'édition.'
+             ], 409);
          }
 
 
@@ -298,15 +310,8 @@ class PlanningEvenementController extends AbstractController
          $result = $this->planningEvenementRepository->updateEvent($id, $data, $user->getIdpersonnel());
 
          $logger->debug('Résultat de la mise à jour de l\'événement', ['result' => $result]);
-         if ($result['LignesModifiees'] === 0) {
-             // Pas d'erreur technique, mais l'ID n'existait pas
-             return $this->json(['message' => 'Événement introuvable.'], 404);
-         }
 
-         $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
-
-         // La fonction delete() supprime instantanément la clé de Redis
-         $this->cache->delete($cacheKey);
+         $this->eventLockService->forceRelease($idPlanning, $id);
 
          $result['data']['isLocked'] = false;
 
@@ -314,7 +319,7 @@ class PlanningEvenementController extends AbstractController
              $idPlanning,
              'APPOINTMENT_UPDATED',
              $user->getIdPersonnel(),
-             $result['data']
+             $result
          );
 
          return $this->json(['message' => 'Événement mis à jour avec succès', 'data' => $result['data']], 200);
@@ -384,6 +389,17 @@ class PlanningEvenementController extends AbstractController
         );
 
         return $this->json(['message' => 'Événement supprimé avec succès']);
+
+    }
+
+
+    #[Route('/etat/{id}', name: 'api_evenements_etat_delete', methods: ['DELETE'], requirements: ['id' => '\d+'])]
+    #[OA\Parameter(name: 'id', in: 'path', description: 'Id de l\'état')]
+    #[OA\Response(response: 200, description: 'État supprimé avec succès')]
+    public function deletePlanningEtat(int $id, Request $request): JsonResponse
+    {
+        $result = $this->planningEvenementRepository->deletePlanningEtat($id);
+        return $this->json(['data' => $result]);
 
     }
 
@@ -464,27 +480,17 @@ class PlanningEvenementController extends AbstractController
 
         $logger->debug('Résultat de la mise à jour de l\'événement via PS', ['result' => $eventResult]);
 
-        if ($eventResult['LignesModifiees'] === 0) {
-            return $this->json(['message' => 'Événement introuvable ou aucune modification effectuée.'], 404);
-        }
-
-        $returnData['appointment'] = $eventResult['data'];
+        $returnData['appointment'] = $eventResult;
 
         // Si le payload contient des données de ressource, tenter de mettre à jour la ressource associée
         $ressourceId = $data['IdPlanningRessource'] ?? ($data['Ressource']['IdPlanningRessource'] ?? null);
         if ($ressourceId !== null && isset($data['Ressource']) && is_array($data['Ressource'])) {
             $ressourceResult = $this->planningRessourceRepository->updateRessource((int)$ressourceId, $data['Ressource'], $logger, $user->getIdpersonnel());
-
-            if ($ressourceResult['LignesModifiees'] === 0) {
-                return $this->json(['message' => 'Ressource introuvable ou aucune modification effectuée.'], 404);
-            }
         }
         $logger->debug('Résultat de la mise à jour de la ressource via PS', ['result' => $ressourceResult]);
-        $returnData['ressources'] = $ressourceResult['data'];
+        $returnData['ressources'] = $ressourceResult;
 
-        $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
-        // La fonction delete() supprime instantanément la clé de Redis
-        $this->cache->delete($cacheKey);
+        $this->eventLockService->forceRelease($idPlanning, $id);
 
         $this->notifier->notifyPlanningChange(
             $idPlanning,
@@ -539,8 +545,7 @@ class PlanningEvenementController extends AbstractController
 
         $result = $this->planningEvenementRepository->divideEvent($id, $data, $logger, $user->getIdpersonnel());
 
-        $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
-        $this->cache->delete($cacheKey);
+        $this->eventLockService->forceRelease($idPlanning, $id);
 
         $this->notifier->notifyPlanningChange(
             $idPlanning,
@@ -555,6 +560,54 @@ class PlanningEvenementController extends AbstractController
 
         return $this->json(['data' => ['NouvelIdEvenement' => $result['IdPlanningEvenement']]], 200);
     }
+
+
+    /**
+     * @throws Exception
+     */
+    #[Route('/etat/{id}', name: 'api_evenements_etat_set', methods: ['PUT'], requirements: ['id' => '\d+'])]
+    #[OA\Parameter(name: 'id', in: 'path', description: 'Id de l\'état')]
+    #[OA\Response(response: 200, description: 'État mis à jour avec succès')]
+    public function setPlanningEtat(string $id, Request $request): JsonResponse
+    {
+        $data = $request->toArray();
+
+        $this->logger->debug('Appel de la mise à jour de l\'état du planning', ['payload' => $data]);
+
+        if ($data === []) {
+            return $this->json(['message' => 'Données JSON invalides.'], 400);
+        }
+
+        $result = $this->planningEvenementRepository->setPlanningEtat($id, $data);
+        return $this->json(['data' => $result]);
+
+    }
+
+    /**
+     * @throws Exception
+     */
+    #[Route('/etat/{type}', name: 'api_evenements_etat_add', methods: ['POST'])]
+    #[OA\Parameter(name: 'type', in: 'path', description: 'Type de ressource', schema: new OA\Schema(type: 'string', enum: ['Chantier', 'Paie', 'Rubrique Perso']))]
+    #[OA\Response(response: 200, description: 'État ajouté avec succès')]
+    public function addPlanningEtat(Request $request, string $type): JsonResponse
+    {
+        $data = $request->toArray();
+
+        $this->logger->debug('Appel de la mise à jour de l\'état du planning', ['payload' => $data]);
+
+        if (!in_array($type, ['Chantier', 'Paie', 'Rubrique Perso'])) {
+            return $this->json(['message' => 'Type de ressource invalide.'], 400);
+        }
+
+        if ($data === []) {
+            return $this->json(['message' => 'Données JSON invalides.'], 400);
+        }
+
+        $result = $this->planningEvenementRepository->addPlanningEtat($data, $type);
+        return $this->json(['data' => $result]);
+
+    }
+
 
 
     /**
@@ -599,8 +652,7 @@ class PlanningEvenementController extends AbstractController
 
         $result = $this->planningEvenementRepository->repeatEvent($data, $idPlanning, $user->getIdpersonnel());
 
-        $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
-        $this->cache->delete($cacheKey);
+        $this->eventLockService->forceRelease($idPlanning, $id);
 
         $this->notifier->notifyPlanningChange(
             $idPlanning,
@@ -646,7 +698,7 @@ class PlanningEvenementController extends AbstractController
 
         $result = $this->planningEvenementRepository->transferEvent($sourceEmployeeId, $targetEmployeeId, $startDate, $endDate, $logger, $user->getIdpersonnel());
 
-        return $this->json(['message' => 'Transfert effectué avec succès', 'data' => $result], 201);
+        return $this->json(['message' => 'Transfert effectué avec succès', 'data' => $result]);
 
     }
 
@@ -664,26 +716,12 @@ class PlanningEvenementController extends AbstractController
             return $this->json(['message' => 'Id du planning manquant'], 400);
         }
 
-        $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
-
-        $cacheItem = $this->cache->getItem($cacheKey);
-
-        if ($cacheItem->isHit()) {
-            // Le RDV est dans le cache Redis !
-            $ownerId = $cacheItem->get();
-
-            // (Si ownerId === currentUserId, c'est mon verrou, donc ce n'est pas locked pour moi)
-            if ($ownerId !== $user->getIdPersonnel()) {
-                return $this->json([
-                    'isLocked' => true,
-                    'message' => 'Ce rendez-vous est actuellement en cours d\'édition par un autre utilisateur.'
-                ], 409);
-            }
+        if (!$this->eventLockService->releaseLock($idPlanning, $id, $user->getIdPersonnel())) {
+            return $this->json([
+                'isLocked' => true,
+                'message' => 'Ce rendez-vous est actuellement en cours d\'édition par un autre utilisateur.'
+            ], 409);
         }
-
-
-        // La fonction delete() supprime instantanément la clé de Redis
-        $this->cache->delete($cacheKey);
 
         $this->notifier->notifyPlanningChange(
             $idPlanning,
@@ -704,7 +742,6 @@ class PlanningEvenementController extends AbstractController
      * @throws InvalidArgumentException
      */
     #[Route('/{id}/lock-quick', methods: ['POST'])]
-    #[IsGranted('EVENEMENT_LOCK', subject: 'evenement', message: 'Vous n\'avez pas la permission de lock cet événement.')]
     public function quickLock(Planningevenement $evenement, #[CurrentUser] Session $user, LoggerInterface $logger, Request $request): JsonResponse
     {
         $idPlanning = $request->headers->get('X-Planning-Id');
@@ -715,18 +752,9 @@ class PlanningEvenementController extends AbstractController
 
         $id = $evenement->getIdplanningevenement();
 
-        $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $id;
         $currentUserId = $user->getIdPersonnel();
 
-
-        $ownerId = $this->cache->get($cacheKey, function (ItemInterface $item) use ($currentUserId) {
-            // Largement suffisant pour un Drag & Drop. S'il abandonne, ça se libère très vite.
-            $item->expiresAfter(20);
-            return $currentUserId;
-        });
-
-
-        if ($ownerId !== $currentUserId) {
+        if (!$this->eventLockService->acquireLock($idPlanning, $id, $currentUserId, 20)) {
             return $this->json(['message' => 'Ce rendez-vous est actuellement en cours d\'édition.'], 409);
         }
 

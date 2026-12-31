@@ -11,17 +11,22 @@ class EmployeeLockService
     private const DEFAULT_TTL = 300;
 
     public function __construct(
-        private readonly CacheItemPoolInterface $cache
+        private readonly CacheItemPoolInterface $cache,
+        private readonly ClientContext $clientContext,
     ) {}
+
+    private function getCacheKey(int $employeeId): string
+    {
+        return sprintf('%s_%s%d', $this->clientContext->getClient(), self::KEY_PREFIX, $employeeId);
+    }
 
     /**
      * Tente de poser ou prolonger un verrou sur un employé.
-     * Retourne null si succès, ou l'ID du détenteur actuel si verrouillé par quelqu'un d'autre.
      * @throws InvalidArgumentException
      */
     public function acquireLock(int $employeeId, int $userId, string $userNom, int $ttl = self::DEFAULT_TTL): array
     {
-        $cacheKey = self::KEY_PREFIX . $employeeId;
+        $cacheKey = $this->getCacheKey($employeeId);
         $cacheItem = $this->cache->getItem($cacheKey);
 
         if ($cacheItem->isHit()) {
@@ -30,14 +35,12 @@ class EmployeeLockService
             $isLocked = !is_array($cached) || (bool)($cached['status'] ?? true);
 
             if ($isLocked && $ownerId !== $userId) {
-                $existingLockData = is_array($cached) ? $cached : [
+                return is_array($cached) ? $cached : [
                     'status'       => true,
                     'expiresAt'    => (int) round((microtime(true) + $ttl) * 1000),
                     'updatedById'  => $ownerId,
                     'updatedByNom' => null,
                 ];
-
-                return $existingLockData;
             }
         }
 
@@ -61,7 +64,7 @@ class EmployeeLockService
      */
     public function releaseLock(int $employeeId, int $userId, bool $force = false): bool
     {
-        $cacheKey = self::KEY_PREFIX . $employeeId;
+        $cacheKey = $this->getCacheKey($employeeId);
         $cacheItem = $this->cache->getItem($cacheKey);
 
         if (!$cacheItem->isHit()) {
@@ -92,7 +95,7 @@ class EmployeeLockService
         foreach ($employees as $index => $emp) {
             $empId = $emp['IdPersonnel'] ?? $emp['id'] ?? null;
             if ($empId !== null) {
-                $keysMap[self::KEY_PREFIX . $empId] = $index;
+                $keysMap[$this->getCacheKey((int) $empId)] = $index;
             }
         }
 
@@ -109,11 +112,10 @@ class EmployeeLockService
             if ($item->isHit()) {
                 $cached = $item->get();
 
-                // Support du nouveau format tableau et rétrocompatibilité avec l'ancien int
-                $ownerId      = is_array($cached) ? (int) ($cached['updatedById'] ?? 0) : (int) $cached;
-                $ownerNom     = is_array($cached) ? ($cached['updatedByNom'] ?? null) : null;
-                $rawStatus    = !is_array($cached) || (bool)($cached['status'] ?? true);
-                $expiresAt    = is_array($cached) ? (int) ($cached['expiresAt'] ?? $defaultTimestamp) : $defaultTimestamp;
+                $ownerId   = is_array($cached) ? (int) ($cached['updatedById'] ?? 0) : (int) $cached;
+                $ownerNom  = is_array($cached) ? ($cached['updatedByNom'] ?? null) : null;
+                $rawStatus = !is_array($cached) || (bool)($cached['status'] ?? true);
+                $expiresAt = is_array($cached) ? (int) ($cached['expiresAt'] ?? $defaultTimestamp) : $defaultTimestamp;
 
                 $isLockedByOther = $rawStatus && ($ownerId !== $currentUserId);
 
@@ -136,15 +138,13 @@ class EmployeeLockService
         return $employees;
     }
 
-
     /**
      * Vérifie si un employé est verrouillé par un autre utilisateur.
-     * Retourne ['isLocked' => bool, 'lockedBy' => ?int]
      * @throws InvalidArgumentException
      */
     public function getLockStatus(int $employeeId, int $currentUserId): array
     {
-        $cacheKey = self::KEY_PREFIX . $employeeId;
+        $cacheKey = $this->getCacheKey($employeeId);
         $cacheItem = $this->cache->getItem($cacheKey);
         $defaultTimestamp = (int) round(microtime(true) * 1000);
 

@@ -4,17 +4,18 @@ namespace App\Repository;
 
 use App\Entity\Planningevenement;
 use App\Entity\Session;
+use App\Service\EvenementLockService;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\Exception;
 use Doctrine\Persistence\ManagerRegistry;
 use Monolog\Logger;
+use Psr\Cache\InvalidArgumentException;
 use Psr\Log\LoggerInterface;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
-use Symfony\Contracts\Cache\CacheInterface;
 
 /**
  * @extends ServiceEntityRepository<Planningevenement>
@@ -23,18 +24,27 @@ class PlanningEvenementRepository extends ServiceEntityRepository
 {
     public function __construct(
         ManagerRegistry $registry,
-        private CacheInterface $cache,
-        private Security $security,
-        private UrlGeneratorInterface $router,
+        private EvenementLockService     $eventLockService,
+        private Security                 $security,
+        private UrlGeneratorInterface    $router,
         private readonly LoggerInterface $logger
     )
     {
         parent::__construct($registry, Planningevenement::class);
     }
 
+    private $mappingTypes = [
+        'Chantier' => 2,
+        'Paie' => 238,
+        'Rubrique Perso' => 237,
+    ];
+
+
+    /**
+     * @throws InvalidArgumentException
+     */
     private function structuredData(array $data, int $idPlanning): array
     {
-
         if (isset($data['IdPlanningEvenement'])) {
             $data = [$data];
         }
@@ -43,65 +53,75 @@ class PlanningEvenementRepository extends ServiceEntityRepository
         $ressources = [];
 
         $currentUser = $this->security->getUser();
-        $currentUserId = (int)$currentUser?->getUserIdentifier();
+        $currentUserId = (int) $currentUser?->getUserIdentifier();
 
         $this->logger->debug('Current user ID: ' . $currentUserId);
 
-        $cacheKeys = [];
-        foreach ($data as $row) {
-            $cacheKeys[] = 'edit_rdv_' . $idPlanning . '_' . (int)$row['IdPlanningEvenement'];
-        }
-
-        $cacheItems = $this->cache->getItems($cacheKeys);
-
-        $locks = [];
-        foreach ($cacheItems as $cacheItem) {
-            if ($cacheItem->isHit()) {
-                $locks[$cacheItem->getKey()] = $cacheItem->get();
-            }
-        }
+        // Récupération des verrous isolés par client en 1 seule requête Redis (MGET)
+        $eventIds = array_map(fn($row) => (int) $row['IdPlanningEvenement'], $data);
+        $locks = $this->eventLockService->getLockedEventIds($idPlanning, $eventIds);
 
         $this->logger->debug('Locks retrieved from cache: ' . json_encode($locks));
 
         $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
         $baseImageUrl = str_replace('999999', '', $baseImageUrl);
 
-        foreach($data as $row){
-            $idRdv = (int)$row['IdPlanningEvenement'];
-            $isLocked = false;
+        foreach ($data as $row) {
+            $idRdv = (int) $row['IdPlanningEvenement'];
+            $isLocked = isset($locks[$idRdv]) && $locks[$idRdv] !== $currentUserId;
             $cacheKey = 'edit_rdv_' . $idPlanning . '_' . $idRdv;
 
             if (isset($locks[$cacheKey]) && $locks[$cacheKey] !== $currentUserId) {
                 $isLocked = true;
             }
 
-            $idRdv = (int)$row['IdPlanningEvenement'];
             $idRessource = (int)$row['IdPlanningRessource'];
             $typeEvenement = $row['Type'] ?? 'Inconnu';
 
-            $appointments[]= [
-                'IdPlanningEvenement' => $idRdv,
-                'isLocked' => $isLocked,
-                'isReadOnly' => (bool)$row['isReadOnly'],
-                'Type' => $typeEvenement,
-                'DebutPlanningEvenement' => (int)$row['DebutPlanningEvenement'],
-                'FinPlanningEvenement' => (int)$row['FinPlanningEvenement'],
+            $image = null;
+            if (!empty($row['IdImagePlanningEtat'])) {
+                $image = [
+                    'image' => $baseImageUrl . $row['IdImagePlanningEtat'],
+                    'id'    => $row['IdImagePlanningEtat']
+                ];
+            }
+
+            $estVerrouilleEtat = isset($row['EstVerrouillePlanningEtat']) && (int)$row['EstVerrouillePlanningEtat'] === 1;
+
+            $appointments[] = [
+                'IdPlanningEvenement'         => $idRdv,
+                'isLocked'                    => $isLocked,
+                'Type'                        => $typeEvenement,
+                'DebutPlanningEvenement'      => (int)$row['DebutPlanningEvenement'],
+                'FinPlanningEvenement'        => (int)$row['FinPlanningEvenement'],
                 'AnnotationPlanningEvenement' => $row['AnnotationPlanningEvenement'],
-                'Etiquette' => [
-                    'IdPlanningEtiquette' => $row['IdPlanningEtiquette'] ?? null,
-                    'LibelleLongPlanningEtiquette' => $row['LibelleLongPlanningEtiquette'] ?? null,
-                    'LibelleCourtPlanningEtiquette' => $row['LibelleCourtPlanningEtiquette'] ?? null
+                'Etiquette'                   => [
+                    'IdPlanningEtiquette'            => $row['IdPlanningEtiquette'] ?? null,
+                    'LibelleLongPlanningEtiquette'   => $row['LibelleLongPlanningEtiquette'] ?? null,
+                    'LibelleCourtPlanningEtiquette'  => $row['LibelleCourtPlanningEtiquette'] ?? null
                 ],
-                'IdPlanningRessource' => $idRessource,
-                'IdEmploye' => (int)$row['IdEmployee'],
-                'PlanningEvenementPriorite' => (int)($row['PlanningEvenementPriorite'] ?? 0)
+                'IdPlanningRessource'         => $idRessource,
+                'IdEmploye'                   => (int)$row['IdEmployee'],
+                'PlanningEvenementPriorite'   => (int)($row['PlanningEvenementPriorite'] ?? 0),
+
+                'Etat'                        => [
+                    'IdPlanningEtat'              => isset($row['IdPlanningEtat']) ? (int)$row['IdPlanningEtat'] : null,
+                    'LibellePlanningEtat'         => $row['LibellePlanningEtat'] ?? null,
+                    'EstHachurePlanningEtat'      => isset($row['EstHachurePlanningEtat']) && (int)$row['EstHachurePlanningEtat'] === 1,
+                    'EstVerrouillePlanningEtat'   => $estVerrouilleEtat,
+                    'CouleurBordurePlanningEtat'  => $row['CouleurBordurePlanningEtat'] ?? null,
+                    'CouleurFondPlanningEtat'     => $row['CouleurFondPlanningEtat'] ?? null,
+                    'CouleurTextePlanningEtat'    => $row['CouleurTextePlanningEtat'] ?? null,
+                    'Image'                       => $image,
+                ]
             ];
+
 
             $image = null;
             if (!empty($row['IdPlanningImage'])) {
                 $image = [
                     'image' => $baseImageUrl . $row['IdPlanningImage'],
-                    'id' => $row['IdPlanningImage']
+                    'id'    => $row['IdPlanningImage']
                 ];
             }
 
@@ -123,15 +143,18 @@ class PlanningEvenementRepository extends ServiceEntityRepository
                     'Type'                            => $typeEvenement,
                     'AdresseChantier'                 => $row['AdresseChantier'] ?? null,
                     'Identifiant'                     => $row['Identifiant'] ?? null,
+                    'droits'                          => [
+                        'canAdd'    => isset($row['canAdd']) ? (bool)$row['canAdd'] : false,
+                        'canEdit'   => isset($row['canEdit']) ? (bool)$row['canEdit'] : false,
+                        'canDelete' => isset($row['canDelete']) ? (bool)$row['canDelete'] : false,
+                        'canView'   => isset($row['canView']) ? (bool)$row['canView'] : false,
+                    ],
                 ];
             }
         }
 
         return [
             'appointments' => $appointments,
-
-            // array_values() enlève les clés (les IDs) du tableau associatif
-            // pour générer un vrai tableau JSON avec des crochets [ {..}, {..} ]
             'ressources'   => array_values($ressources)
         ];
     }
@@ -198,13 +221,14 @@ class PlanningEvenementRepository extends ServiceEntityRepository
     /**
      * @throws Exception
      */
-    public function findEventById(int $id, LoggerInterface $logger, int $idPlanning, int $idPlanningVue): array
+    public function findEventById(int $id, LoggerInterface $logger, int $idPlanning, int $idPlanningVue, int $idUser): array
     {
         $conn = $this->getEntityManager()->getConnection();
-        $sql = 'EXEC ps_PlanningEvenementSelect @Id = :Id, @IdPlanningVue = :IdPlanningVue';
+        $sql = 'EXEC ps_PlanningEvenementSelect @Id = :Id, @IdPlanningVue = :IdPlanningVue, @IdUser = :IdUser';
         $params = [
             'Id' => $id,
-            'IdPlanningVue' => $idPlanningVue
+            'IdPlanningVue' => $idPlanningVue,
+            'IdUser' => $idUser
         ];
         $result = $conn->executeQuery($sql, $params)->fetchAssociative();
 
@@ -287,7 +311,17 @@ class PlanningEvenementRepository extends ServiceEntityRepository
 
 
         $conn = $this->getEntityManager()->getConnection();
-        $sql = 'EXEC ps_PlanningEvenementUpdate @IdEvenement = :IdEvenement, @IdEmploye = :IdEmploye, @DebutPlanningEvenement = :DebutPlanningEvenement, @FinPlanningEvenement = :FinPlanningEvenement, @AnnotationPlanningEvenement = :AnnotationPlanningEvenement, @IdPlanningRessource = :IdPlanningRessource, @IdPlanningEtiquette = :IdPlanningEtiquette, @Priorite = :Priorite, @IdUser = :IdUser';
+        $sql = 'EXEC ps_PlanningEvenementUpdate
+                    @IdEvenement = :IdEvenement,
+                    @IdEmploye = :IdEmploye,
+                    @DebutPlanningEvenement = :DebutPlanningEvenement,
+                    @FinPlanningEvenement = :FinPlanningEvenement,
+                    @AnnotationPlanningEvenement = :AnnotationPlanningEvenement,
+                    @IdPlanningRessource = :IdPlanningRessource,
+                    @IdPlanningEtiquette = :IdPlanningEtiquette,
+                    @IdPlanningEtat = :IdPlanningEtat,
+                    @Priorite = :Priorite,
+                    @IdUser = :IdUser';
         $params = [
             'IdEvenement' => $id,
             'IdEmploye' => $data['IdEmploye'] ?? null,
@@ -297,6 +331,7 @@ class PlanningEvenementRepository extends ServiceEntityRepository
             'IdPlanningRessource' => $data['IdPlanningRessource'] ?? ($data['Ressource']['IdPlanningRessource'] ?? null) ?? null,
             'IdPlanningEtiquette' => $data['IdPlanningEtiquette'] ?? null,
             'Priorite' => $data['PlanningEvenementPriorite'],
+            'IdPlanningEtat' => $data['IdPlanningEtat'] ?? null,
             'IdUser' => $idUser
         ];
         $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
@@ -325,7 +360,7 @@ class PlanningEvenementRepository extends ServiceEntityRepository
         }
 
 
-        return ['LignesModifiees' => $result[0]['LignesModifiees'], 'data' => $structuredData];
+        return $structuredData;
     }
 
     /**
@@ -486,5 +521,119 @@ class PlanningEvenementRepository extends ServiceEntityRepository
 
         return $conn->executeQuery($sql, $params)->fetchAssociative();
 
+    }
+
+    public function getPlanningEtat(string $type)
+    {
+
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningEtatSelect @IdTypeDocument = :Type';
+        $params = [
+            'Type' => $this->mappingTypes[$type] ?? null
+        ];
+
+
+        $result = $conn->executeQuery($sql, $params)->fetchAllAssociative();
+
+
+        $baseImageUrl = $this->router->generate('api_serve_image_file', ['id' => 999999], UrlGeneratorInterface::ABSOLUTE_PATH);
+        //$baseImageUrl = 'http://localhost:8000' . $baseImageUrl;
+        $baseImageUrl = str_replace('999999', '', $baseImageUrl);
+
+        foreach ($result as &$row) {
+            if (!empty($row['IdImagePlanningEtat'])) {
+                $row['Image'] = [
+                    'image' => $baseImageUrl . $row['IdImagePlanningEtat'],
+                    'id'    => $row['IdImagePlanningEtat']
+                ];
+            } else {
+                $row['Image'] = null;
+            }
+
+            $row['EstVerrouillePlanningEtat'] = isset($row['EstVerrouillePlanningEtat']) && (int)$row['EstVerrouillePlanningEtat'] === 1;
+            $row['EstHachurePlanningEtat'] = isset($row['EstHachurePlanningEtat']) && (int)$row['EstHachurePlanningEtat'] === 1;
+            $row['ActifPlanningEtat'] = isset($row['ActifPlanningEtat']) && (int)$row['ActifPlanningEtat'] === 1;
+        }
+        unset($row);
+
+        return $result;
+    }
+
+    public function setPlanningEtat(string $id, array $data)
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningEtatInsertUpdateDelete
+                    @IdPlanningEtat = :IdPlanningEtat,
+                    @LibellePlanningEtat = :LibellePlanningEtat,
+                    @CouleurFondPlanningEtat = :CouleurFondPlanningEtat,
+                    @CouleurTextePlanningEtat = :CouleurTextePlanningEtat,
+                    @CouleurBordurePlanningEtat = :CouleurBordurePlanningEtat,
+                    @EstVerrouillePlanningEtat = :EstVerrouillePlanningEtat,
+                    @EstHachurePlanningEtat = :EstHachurePlanningEtat,
+                    @IdImagePlanningEtat = :IdImagePlanningEtat';
+        $params = [
+            'IdPlanningEtat' => $id,
+            'LibellePlanningEtat' => $data['LibellePlanningEtat'] ?? null,
+            'CouleurFondPlanningEtat' => $data['CouleurFondPlanningEtat'] ?? null,
+            'CouleurTextePlanningEtat' => $data['CouleurTextePlanningEtat'] ?? null,
+            'CouleurBordurePlanningEtat' => $data['CouleurBordurePlanningEtat'] ?? null,
+            'EstVerrouillePlanningEtat' => $data['EstVerrouillePlanningEtat'] ?? null,
+            'EstHachurePlanningEtat' => $data['EstHachurePlanningEtat'] ?? null,
+            'IdImagePlanningEtat' => $data['IdImagePlanningEtat'] ?? null,
+        ];
+
+        return $conn->executeQuery($sql, $params)->fetchAssociative();
+    }
+
+    public function addPlanningEtat(array $data, string $type)
+    {
+
+
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningEtatInsertUpdateDelete
+                    @LibellePlanningEtat = :LibellePlanningEtat,
+                    @CouleurFondPlanningEtat = :CouleurFondPlanningEtat,
+                    @CouleurTextePlanningEtat = :CouleurTextePlanningEtat,
+                    @CouleurBordurePlanningEtat = :CouleurBordurePlanningEtat,
+                    @EstVerrouillePlanningEtat = :EstVerrouillePlanningEtat,
+                    @EstHachurePlanningEtat = :EstHachurePlanningEtat,
+                    @IdImagePlanningEtat = :IdImagePlanningEtat,
+                    @IdTypeDocument = :IdTypeDocument';
+        $params = [
+            'LibellePlanningEtat' => $data['LibellePlanningEtat'] ?? null,
+            'CouleurFondPlanningEtat' => $data['CouleurFondPlanningEtat'] ?? null,
+            'CouleurTextePlanningEtat' => $data['CouleurTextePlanningEtat'] ?? null,
+            'CouleurBordurePlanningEtat' => $data['CouleurBordurePlanningEtat'] ?? null,
+            'EstVerrouillePlanningEtat' => $data['EstVerrouillePlanningEtat'] ?? null,
+            'EstHachurePlanningEtat' => $data['EstHachurePlanningEtat'] ?? null,
+            'IdImagePlanningEtat' => $data['IdImagePlanningEtat'] ?? null,
+            'IdTypeDocument' => $this->mappingTypes[$type] ?? null,
+        ];
+
+        return $conn->executeQuery($sql, $params)->fetchAssociative();
+    }
+
+    public function deletePlanningEtat(int $id)
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'EXEC ps_PlanningEtatInsertUpdateDelete @IdPlanningEtat = :IdPlanningEtat, @IsDelete = 1';
+        $params = [
+            'IdPlanningEtat' => $id,
+        ];
+
+        return $conn->executeQuery($sql, $params)->fetchAssociative();
+    }
+
+    public function checkPlanningEtat(int $id)
+    {
+        $conn = $this->getEntityManager()->getConnection();
+        $sql = 'SELECT COUNT(IdPlanningEvenement) AS NombreEvenements
+                FROM PlanningEvenement
+                WHERE IdPlanningEtat = :IdPlanningEtat';
+        $params = [
+            'IdPlanningEtat' => $id,
+        ];
+
+        return $conn->executeQuery($sql, $params)->fetchAssociative()['NombreEvenements'] ?? 0;
     }
 }

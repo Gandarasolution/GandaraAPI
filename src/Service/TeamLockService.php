@@ -11,17 +11,22 @@ class TeamLockService
     private const DEFAULT_TTL = 300;
 
     public function __construct(
-        private readonly CacheItemPoolInterface $cache
+        private readonly CacheItemPoolInterface $cache,
+        private readonly ClientContext $clientContext,
     ) {}
+
+    private function getCacheKey(int $teamId): string
+    {
+        return sprintf('%s_%s%d', $this->clientContext->getClient(), self::KEY_PREFIX, $teamId);
+    }
 
     /**
      * Pose ou prolonge un verrou sur une équipe.
-     * Retourne null si succès, ou l'ID de l'utilisateur qui détient déjà le verrou.
      * @throws InvalidArgumentException
      */
     public function acquireLock(int $teamId, int $userId, string $userNom, int $ttl = self::DEFAULT_TTL): array
     {
-        $cacheKey = self::KEY_PREFIX . $teamId;
+        $cacheKey = $this->getCacheKey($teamId);
         $cacheItem = $this->cache->getItem($cacheKey);
 
         if ($cacheItem->isHit()) {
@@ -30,14 +35,12 @@ class TeamLockService
             $isLocked = !is_array($cached) || (bool)($cached['status'] ?? true);
 
             if ($isLocked && $ownerId !== $userId) {
-                $existingLockData = is_array($cached) ? $cached : [
+                return is_array($cached) ? $cached : [
                     'status'       => true,
                     'expiresAt'    => (int) round((microtime(true) + $ttl) * 1000),
                     'updatedById'  => $ownerId,
                     'updatedByNom' => null,
                 ];
-
-                return $existingLockData;
             }
         }
 
@@ -62,21 +65,17 @@ class TeamLockService
      */
     public function getLockStatus(int $teamId, int $currentUserId): array
     {
-        $cacheKey = self::KEY_PREFIX . $teamId;
+        $cacheKey = $this->getCacheKey($teamId);
         $cacheItem = $this->cache->getItem($cacheKey);
 
         if ($cacheItem->isHit()) {
             $data = $cacheItem->get();
             $ownerId = is_array($data) ? (int) $data['updatedById'] : (int) $data;
-
-            // Compatibilité si une ancienne entrée sans 'expiresAt' est encore en cache
-            $expiresAt = is_array($data)
-                ? $data['expiresAt']
-                : null;
+            $expiresAt = is_array($data) ? $data['expiresAt'] : null;
 
             if ($ownerId !== $currentUserId) {
                 return [
-                    'status'  => true,
+                    'status'    => true,
                     'lockedBy'  => $ownerId,
                     'expiresAt' => $expiresAt,
                 ];
@@ -84,7 +83,7 @@ class TeamLockService
         }
 
         return [
-            'status'  => false,
+            'status'    => false,
             'lockedBy'  => null,
             'expiresAt' => null,
         ];
@@ -95,7 +94,7 @@ class TeamLockService
      */
     public function releaseLock(int $teamId, int $userId, bool $force = false): bool
     {
-        $cacheKey = self::KEY_PREFIX . $teamId;
+        $cacheKey = $this->getCacheKey($teamId);
         $cacheItem = $this->cache->getItem($cacheKey);
 
         if (!$cacheItem->isHit()) {
@@ -113,8 +112,7 @@ class TeamLockService
     }
 
     /**
-     * Enrichit chaque équipe avec l'objet `isLocked: { status: bool, expiresAt: int }`
-     * en une seule requête Redis (MGET via getItems).
+     * Enrichit chaque équipe avec l'objet `isLocked` en une seule requête Redis (MGET via getItems).
      * @throws InvalidArgumentException
      */
     public function attachLockStatus(array $teams, int $currentUserId): array
@@ -127,7 +125,7 @@ class TeamLockService
         foreach ($teams as $index => $team) {
             $teamId = $team['Id'] ?? $team['id'] ?? null;
             if ($teamId !== null) {
-                $keysMap[self::KEY_PREFIX . $teamId] = $index;
+                $keysMap[$this->getCacheKey((int) $teamId)] = $index;
             }
         }
 
@@ -146,21 +144,20 @@ class TeamLockService
                 $ownerId = is_array($data) ? (int) $data['updatedById'] : (int) $data;
                 $expiresAt = is_array($data) && isset($data['expiresAt']) ? (int) $data['expiresAt'] : $nowMs;
 
-
                 $isLockedByOther = ($ownerId !== $currentUserId);
 
                 $teams[$index]['isLocked'] = [
-                    'status'    => $isLockedByOther,
-                    'expiresAt' => $isLockedByOther ? $expiresAt : $nowMs,
-                    'updatedBy' => $isLockedByOther ? $ownerId : null,
-                    'updatedByNom' => $isLockedByOther && is_array($data) ? ($data['updatedByNom'] ?? null) : null
+                    'status'       => $isLockedByOther,
+                    'expiresAt'    => $isLockedByOther ? $expiresAt : $nowMs,
+                    'updatedBy'    => $isLockedByOther ? $ownerId : null,
+                    'updatedByNom' => $isLockedByOther && is_array($data) ? ($data['updatedByNom'] ?? null) : null,
                 ];
             } else {
                 $teams[$index]['isLocked'] = [
-                    'status'    => false,
-                    'expiresAt' => $nowMs,
-                    'updatedBy' => null,
-                    'updatedByNom' => null
+                    'status'       => false,
+                    'expiresAt'    => $nowMs,
+                    'updatedBy'    => null,
+                    'updatedByNom' => null,
                 ];
             }
         }

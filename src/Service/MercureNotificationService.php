@@ -5,19 +5,27 @@ namespace App\Service;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Mercure\HubInterface;
 use Symfony\Component\Mercure\Update;
+use Symfony\Contracts\HttpClient\Exception\HttpExceptionInterface;
 
 class MercureNotificationService
 {
-    private const BASE_TOPIC = "https://gandara.com/planning/update";
-
     public function __construct(
         private readonly HubInterface $hub,
-        private readonly LoggerInterface $logger
+        private readonly LoggerInterface $logger,
+        private readonly ClientContext $clientContext,
     ) {}
+
+    /**
+     * Retourne le topic spécifique au client courant.
+     */
+    private function getTopic(): string
+    {
+        return $this->clientContext->getClient();
+    }
 
     public function notifyPlanningChange(int $idPlanning, string $action, int $updatedBy, array $data = []): void
     {
-        $this->publish(self::BASE_TOPIC, [
+        $this->publish($this->getTopic(), [
             'action'    => $action,
             'updatedBy' => $updatedBy,
             'data'      => $data,
@@ -33,7 +41,7 @@ class MercureNotificationService
     ): void {
         $resolvedTimestamp = $timestamp ?? (int) round(microtime(true) * 1000);
 
-        $this->publish(self::BASE_TOPIC, [
+        $this->publish($this->getTopic(), [
             'action'    => $isLocked ? 'EMPLOYEE_LOCKED' : 'EMPLOYEE_UNLOCKED',
             'updatedBy' => $userId,
             'data'      => [
@@ -50,7 +58,7 @@ class MercureNotificationService
 
     public function notifyEquipePersonnelUpdated(int $teamId, array $personnel, int $updatedBy): void
     {
-        $this->publish(self::BASE_TOPIC, [
+        $this->publish($this->getTopic(), [
             'action'    => 'TEAM_PERSONNEL_UPDATED',
             'updatedBy' => $updatedBy,
             'data'      => [
@@ -62,26 +70,26 @@ class MercureNotificationService
 
     public function notifyEmployeeTeamUpdated(int $employeeId, ?int $teamId, int $updatedBy): void
     {
-        $this->publish(self::BASE_TOPIC, [
+        $this->publish($this->getTopic(), [
             'action'    => 'EMPLOYEE_TEAM_UPDATED',
             'updatedBy' => $updatedBy,
             'data'      => [
                 'employeeId' => $employeeId,
-                'idEquipe'     => $teamId,
+                'idEquipe'   => $teamId,
             ],
         ]);
     }
 
-    public function notifyTeamLockStatus(int $teamId, bool $isLocked, int $userId,  ?string $userNom = null, ?int $timestamp = null): void
+    public function notifyTeamLockStatus(int $teamId, bool $isLocked, int $userId, ?string $userNom = null, ?int $timestamp = null): void
     {
         $resolvedTimestamp = $timestamp ?? (int) round(microtime(true) * 1000);
 
-        $this->publish(self::BASE_TOPIC, [
+        $this->publish($this->getTopic(), [
             'action'    => $isLocked ? 'TEAM_LOCKED' : 'TEAM_UNLOCKED',
             'updatedBy' => $userId,
             'data'      => [
                 'teamId'   => $teamId,
-                'isLocked'   => [
+                'isLocked' => [
                     'status'       => $isLocked,
                     'timestamp'    => $resolvedTimestamp,
                     'updatedById'  => $isLocked ? $userId : null,
@@ -91,14 +99,9 @@ class MercureNotificationService
         ]);
     }
 
-
-    /**
-     * Notifie la mise à jour du droit d'un employé.
-     * $droits : ['idDroit' => int, 'idDroitNiveau' => int] ou null si retiré.
-     */
     public function notifyEmployeeDroitsUpdated(int $employeeId, array $droits, int $updatedBy): void
     {
-        $this->publish(self::BASE_TOPIC, [
+        $this->publish($this->getTopic(), [
             'action'    => 'EMPLOYEE_DROITS_UPDATED',
             'updatedBy' => $updatedBy,
             'data'      => [
@@ -110,8 +113,8 @@ class MercureNotificationService
 
     public function notifyTeamChange(string $action, int $updatedBy, array $data = []): void
     {
-        $this->publish(self::BASE_TOPIC, [
-            'action'    => $action, // 'TEAM_CREATED' | 'TEAM_UPDATED' | 'TEAM_DELETED'
+        $this->publish($this->getTopic(), [
+            'action'    => $action,
             'updatedBy' => $updatedBy,
             'data'      => $data,
         ]);
@@ -120,7 +123,11 @@ class MercureNotificationService
     private function publish(string $topic, array $payloadData): void
     {
         $payload = json_encode($payloadData);
-        $update = new Update($topic, $payload);
+        $update = new Update(
+            $topic,
+            $payload,
+            true
+        );
 
         try {
             $this->hub->publish($update);
@@ -129,11 +136,10 @@ class MercureNotificationService
             $responseBody = null;
             $statusCode = null;
 
-            // Si l'erreur vient d'une réponse HTTP (401, 403, 404, 500...)
             if ($previous instanceof HttpExceptionInterface) {
                 $response = $previous->getResponse();
                 $statusCode = $response->getStatusCode();
-                $responseBody = $response->getContent(false); // false = ne relance pas d'exception
+                $responseBody = $response->getContent(false);
             }
 
             $this->logger->error("Impossible d'envoyer la notif Mercure : " . $e->getMessage(), [

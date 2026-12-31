@@ -6,6 +6,7 @@ use App\Entity\Planningressource;
 use App\Entity\Session;
 use App\Repository\PlanningRessourceRepository;
 use App\Repository\SecurityRepository;
+use App\Security\Voter\RessourceVoter;
 use App\Service\MercureNotificationService;
 use App\Service\PlanningPermissionHelper;
 use Doctrine\DBAL\Exception;
@@ -21,7 +22,7 @@ use OpenApi\Attributes as OA;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
-#[Route("/demo/ressources")]
+#[Route("/api/ressources")]
 #[OA\Tag(name: 'Ressources')]
 class PlanningRessourceController extends abstractController
 {
@@ -77,7 +78,7 @@ class PlanningRessourceController extends abstractController
     public function getProjet(Request $request, LoggerInterface $logger, #[CurrentUser] Session $user): JsonResponse
     {
 
-        $droit = $this->permissionHelper->getPermissionDetails($user, 232, 3);
+        $droit = $this->permissionHelper->getPermissionDetails($user, 232, 2);
         if (!$droit['hasRight']) {
             throw new AccessDeniedHttpException('Vous n\'avez pas la permission de voir les projets.');
         }
@@ -136,7 +137,7 @@ class PlanningRessourceController extends abstractController
     public function getRubriquePaie(Request $request, LoggerInterface $logger,  #[CurrentUser] Session $user): JsonResponse
     {
 
-        $droit = $this->permissionHelper->getPermissionDetails($user, 231, 3);
+        $droit = $this->permissionHelper->getPermissionDetails($user, 231, 2);
         if (!$droit['hasRight']) {
             throw new AccessDeniedHttpException('Vous n\'avez pas la permission de voir les rubrique de paie.');
         }
@@ -186,7 +187,7 @@ class PlanningRessourceController extends abstractController
     public function getRubriqueManuel(Request $request, LoggerInterface $logger, #[CurrentUser] Session $user): JsonResponse
     {
 
-        $droit = $this->permissionHelper->getPermissionDetails($user, 233, 3);
+        $droit = $this->permissionHelper->getPermissionDetails($user, 233, 2);
         if (!$droit['hasRight']) {
             throw new AccessDeniedHttpException('Vous n\'avez pas la permission de voir les rubrique manuel.');
         }
@@ -275,7 +276,7 @@ class PlanningRessourceController extends abstractController
             type: 'object'
         )
     )]
-    #[IsGranted('RESSOURCE_PERSONNALISE_CREATE', message: 'Vous n\'avez pas la permission de créer cette ressource.')]
+    #[IsGranted(RessourceVoter::CREATE_RESSOURCE_PERSONNALISE, message: 'Vous n\'avez pas la permission de créer cette ressource.')]
     public function createPlaningRessource(Request $request, #[CurrentUser] Session $user, LoggerInterface $logger): JsonResponse
     {
 
@@ -376,18 +377,17 @@ class PlanningRessourceController extends abstractController
         // Appel à la méthode de mise à jour dans le repository
         $result = $this->planningRessourceRepository->updateRessource($id, $data, $logger, $user->getIdpersonnel());
 
-        if ($result['LignesModifiees'] > 0) {
 
-            $this->notifier->notifyPlanningChange(
-                $idPlanning,
-                'RESSOURCE_UPDATED',
-                $user->getIdpersonnel(),
-                $result['data']
-            );
 
-            return $this->json(['message' => 'Ressource mise à jour avec succès', 'data' => $result['data']]);
-        } else {
-            return $this->json(['message' => 'Aucune modification apportée ou ressource introuvable.'], 400);        }
+        $this->notifier->notifyPlanningChange(
+            $idPlanning,
+            'RESSOURCE_UPDATED',
+            $user->getIdpersonnel(),
+            $result
+        );
+
+        return $this->json(['message' => 'Ressource mise à jour avec succès', 'data' => $result]);
+
     }
 
 }
