@@ -65,7 +65,7 @@ class SecurityRepository extends ServiceEntityRepository
                 ON DRU.IdPersonnel = P.Id
                AND DRU.IdPlanningRessource = :idPlanningRessource
                AND DRU.IdDroitNiveau IN (2, 3, 24, 25)
-            WHERE P.Actif = 1
+            WHERE (P.Actif = 1 OR P.Id BETWEEN 9000 AND 15000)
               AND P.Id <> -1
             GROUP BY
                 P.Id,

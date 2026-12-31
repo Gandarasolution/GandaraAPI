@@ -28,7 +28,6 @@ class RedisListenExpirationsCommand extends Command
         // 1. Connexion directe à Redis
         $redis = new \Redis();
 
-        // Parsing de l'URL pour Docker (ex: redis://redis:6379)
         $parsedUrl = parse_url($this->redisUrl);
         $host = $parsedUrl['host'] ?? '127.0.0.1';
         $port = $parsedUrl['port'] ?? 6379;
